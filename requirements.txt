@@ -1,0 +1,9 @@
+# Core Web Framework
+Flask>=3.1.0
+
+# Password Hashing & Security Utilities (included with Flask, pinned explicitly)
+Werkzeug>=3.1.0
+
+# Secure Session Authentication & Form CSRF Protection (for upcoming stages)
+Flask-Login>=0.6.3
+Flask-WTF>=1.2.2
