@@ -10,6 +10,21 @@ Implemented in Stage 1:
 - Reusable SQLite database connection helper (`database/db.py`) with `PRAGMA foreign_keys = ON`.
 - Initial responsive foundation homepage (`templates/base.html`, `templates/index.html`, `static/css/style.css`, `static/js/main.js`).
 
+## Deploy on Vercel
+
+Vercel finds the `app` object in `app.py` automatically. No `vercel.json` is needed.
+
+Set these environment variables in the Vercel project settings:
+
+- `FLASK_ENV` = `production`
+- `SECRET_KEY` = a long random string
+
+Important limits on Vercel:
+
+- The filesystem is read-only, except for `/tmp`. The app puts the SQLite file in `/tmp` when it runs on Vercel.
+- A file in `/tmp` does not persist. Data is lost when the function stops. Use a hosted database before you store real data.
+- Set `DATABASE_PATH` to use a database file at another location.
+
 ## Setup & Run Instructions (Windows PowerShell)
 
 1. Create and activate a virtual environment:
