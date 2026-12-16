@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}PET HUB Admin{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+</head>
+<body class="admin-body">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}<div class="admin-flash" aria-live="polite">
+            {% for category, message in messages %}<p class="flash-message flash-{{ category }}">{{ message }}</p>{% endfor %}
+        </div>{% endif %}
+    {% endwith %}
+    {% block page %}{% endblock %}
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

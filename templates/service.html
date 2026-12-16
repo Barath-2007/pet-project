@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% if service == "clinic" %}
+{% set title="Pet Clinic" %}{% set eyebrow="Veterinary care" %}{% set lead="Compassionate checkups, preventive care and consultations for every life stage." %}{% set link=url_for('main.clinic_appointments') %}
+{% elif service == "grooming" %}
+{% set title="Pet Grooming" %}{% set eyebrow="Grooming studio" %}{% set lead="Gentle bathing, coat care and hygiene delivered by attentive professionals." %}{% set link=url_for('main.grooming_bookings') %}
+{% else %}
+{% set title="Pet Boarding" %}{% set eyebrow="Safe overnight stays" %}{% set lead="Clean suites, routine updates and supervised daily care while you are away." %}{% set link=url_for('main.boarding_reservations') %}
+{% endif %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="page-hero"><div class="container"><span class="section-tag">{{ eyebrow }}</span><h1>{{ title }}</h1><p>{{ lead }}</p><a class="btn btn-accent" href="{{ link }}">{% if service == 'clinic' %}Book an appointment{% elif service == 'grooming' %}Schedule grooming{% else %}Reserve a stay{% endif %}</a></div></section>
+<section class="section"><div class="container">
+{% if service == "clinic" %}
+<div class="cards-grid three-cols">{% for item in services %}<article class="info-card"><h3>{{ item.name }}</h3><p>{{ item.description }}</p><strong>Consultation fee: ₹{{ "%.2f"|format(item.consultation_fee) }}</strong></article>{% else %}<div class="empty-state"><h3>Clinic services are being configured</h3><p>Please check back soon.</p></div>{% endfor %}</div>
+{% elif service == "grooming" %}
+<div class="cards-grid three-cols">{% for item in services %}<article class="info-card"><h3>{{ item.name }}</h3><p>{{ item.description }}</p><strong>₹{{ "%.2f"|format(item.price) }} · {{ item.duration_minutes }} min</strong></article>{% else %}<div class="empty-state"><h3>Grooming packages are being configured</h3><p>Please check back soon.</p></div>{% endfor %}</div>
+{% else %}
+<div class="cards-grid three-cols">{% for item in facilities %}<article class="info-card"><h3>{{ item.name }}</h3><p>{{ item.accommodation_type }}</p><p>{{ item.description }}</p><strong>₹{{ "%.2f"|format(item.daily_rate) }} / night · {{ item.capacity }} spaces</strong></article>{% else %}<div class="empty-state"><h3>Boarding facilities are being configured</h3><p>Please check back soon.</p></div>{% endfor %}</div>
+{% endif %}
+</div></section>
+{% endblock %}

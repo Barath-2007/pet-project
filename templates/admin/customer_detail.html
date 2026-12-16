@@ -1,0 +1,13 @@
+{% extends "admin/shell.html" %}
+{% block title %}Customer {{ customer.full_name }} | PET HUB Admin{% endblock %}
+{% block admin_content %}
+<div class="admin-page-heading"><div><span class="section-tag">Customer record</span><h1>{{ customer.full_name }}</h1><p>{{ customer.email }} · {{ customer.phone }}</p></div><a class="btn btn-outline btn-sm" href="{{ url_for('admin.customers') }}">Back to customers</a></div>
+<section class="admin-panel"><h2>Registered pets</h2>
+{% for pet in pets %}<article class="admin-edit-row"><form method="post" class="admin-inline-form">
+<input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="action" value="update_pet"><input type="hidden" name="pet_id" value="{{ pet.id }}">
+<label>Name<input name="name" value="{{ pet.name }}" required></label><label>Species<select name="species">{% for species in ["Dog","Cat","Bird","Rabbit","Other"] %}<option {% if pet.species == species %}selected{% endif %}>{{ species }}</option>{% endfor %}</select></label><label>Breed<input name="breed" value="{{ pet.breed or '' }}"></label><label>Age<input name="age_years" type="number" min="0" max="100" value="{{ pet.age_years if pet.age_years is not none else '' }}"></label><label>Weight kg<input name="weight_kg" type="number" min="0.1" max="1000" step="0.1" value="{{ pet.weight_kg if pet.weight_kg is not none else '' }}"></label><button class="btn btn-primary btn-sm">Save</button>
+</form><form method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="action" value="delete_pet"><input type="hidden" name="pet_id" value="{{ pet.id }}"><button class="text-button">Remove pet</button></form></article>
+{% else %}<p class="muted">No pets registered.</p>{% endfor %}
+<form class="admin-form-grid admin-add-form" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="action" value="add_pet"><h3>Add pet to this customer</h3><label>Name<input name="name" required></label><label>Species<select name="species"><option>Dog</option><option>Cat</option><option>Bird</option><option>Rabbit</option><option>Other</option></select></label><label>Breed<input name="breed"></label><label>Age<input name="age_years" type="number" min="0" max="100"></label><label>Weight kg<input name="weight_kg" type="number" min="0.1" max="1000" step="0.1"></label><button class="btn btn-primary">Add pet</button></form>
+</section>
+{% endblock %}

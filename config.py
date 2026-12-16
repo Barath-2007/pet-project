@@ -5,6 +5,7 @@ sensitive production options (like DEBUG=False and secure cookies) stay safe.
 """
 
 import os
+import secrets
 import tempfile
 from datetime import timedelta
 
@@ -35,9 +36,7 @@ class Config:
     # SQLite database file: writable path for the current host
     DATABASE_PATH = resolve_database_path()
     # True when the database lives on a temporary disk (serverless hosting)
-    DATABASE_IS_TEMPORARY = bool(os.environ.get("VERCEL")) and not os.environ.get(
-        "DATABASE_PATH"
-    )
+    DATABASE_IS_TEMPORARY = bool(os.environ.get("VERCEL"))
 
     # Safe session cookie settings
     SESSION_COOKIE_NAME = "pet_hub_session"
@@ -45,17 +44,13 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"  # Helps protect against CSRF
     PERMANENT_SESSION_LIFETIME = timedelta(days=7)
 
-    # CSRF protection setting (used by Flask-WTF in upcoming form stages)
-    WTF_CSRF_ENABLED = True
-
-
 class DevelopmentConfig(Config):
     """Settings used during local development and testing."""
 
     DEBUG = True
     TESTING = False
-    # Fallback key only for local development; never use this in production
-    SECRET_KEY = os.environ.get("SECRET_KEY", "pet-hub-dev-only-secret-key")
+    # Use a process-specific key only for local development without an env key.
+    SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
     SESSION_COOKIE_SECURE = False  # Allows cookies over http://localhost
 
 

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}My Pets{% endblock %}
+{% block content %}
+<section class="dashboard-section">
+    <div class="container dashboard-layout">
+        <aside class="dashboard-nav">
+            <a href="{{ url_for('main.dashboard') }}">Overview</a>
+            <a href="{{ url_for('main.profile') }}">My profile</a>
+            <a class="active" href="{{ url_for('main.pets') }}">My pets</a>
+            <a href="{{ url_for('main.clinic_appointments') }}">Appointments</a>
+            <a href="{{ url_for('main.grooming_bookings') }}">Grooming</a>
+            <a href="{{ url_for('main.boarding_reservations') }}">Boarding</a>
+            <a href="{{ url_for('main.cart') }}">Cart</a>
+            <a href="{{ url_for('main.order_history') }}">Orders</a>
+        </aside>
+        <div class="dashboard-content">
+            <span class="section-tag">Pet profiles</span>
+            <h1>My pets</h1>
+            <div class="dashboard-cards">
+                <div class="card-grid">
+                    {% for pet in pets %}
+                    <article class="info-card">
+                        <form method="post">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" name="action" value="edit">
+                            <input type="hidden" name="pet_id" value="{{ pet.id }}">
+                            <h3>{{ pet.name }}</h3>
+                            <div class="form-grid">
+                                <label>Name<input name="name" value="{{ pet.name }}" required></label>
+                                <label>Species
+                                    <select name="species" required>
+                                        {% for species in ["Dog", "Cat", "Bird", "Rabbit", "Other"] %}
+                                        <option {% if pet.species == species %}selected{% endif %}>{{ species }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </label>
+                                <label>Breed<input name="breed" value="{{ pet.breed or '' }}"></label>
+                                <label>Age (years)<input name="age_years" type="number" min="0" max="100" value="{{ pet.age_years if pet.age_years is not none else '' }}"></label>
+                                <label>Weight (kg)<input name="weight_kg" type="number" min="0.1" max="1000" step="0.1" value="{{ pet.weight_kg if pet.weight_kg is not none else '' }}"></label>
+                            </div>
+                            <button class="btn btn-primary btn-sm" type="submit">Save pet</button>
+                        </form>
+                        <form method="post" class="pet-delete-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" name="action" value="delete">
+                            <input type="hidden" name="pet_id" value="{{ pet.id }}">
+                            <button class="text-button" type="submit">Remove pet</button>
+                        </form>
+                    </article>
+                    {% else %}
+                    <div class="empty-state"><h3>No pets added</h3><p>Add your first companion below.</p></div>
+                    {% endfor %}
+                </div>
+                <form class="form-card" method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <h3>Add a pet</h3>
+                    <div class="form-grid">
+                        <label>Pet name<input name="name" required></label>
+                        <label>Species<select name="species" required><option value="">Select</option><option>Dog</option><option>Cat</option><option>Bird</option><option>Rabbit</option><option>Other</option></select></label>
+                        <label>Breed<input name="breed"></label>
+                        <label>Age (years)<input name="age_years" type="number" min="0" max="100"></label>
+                        <label>Weight (kg)<input name="weight_kg" type="number" min="0.1" max="1000" step="0.1"></label>
+                    </div>
+                    <button class="btn btn-primary" type="submit">Add pet</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

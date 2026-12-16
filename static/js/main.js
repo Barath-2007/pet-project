@@ -42,4 +42,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (currentYearEl) {
         currentYearEl.textContent = String(new Date().getFullYear());
     }
+
+    document.querySelectorAll(".flash-message").forEach((message) => {
+        window.setTimeout(() => message.remove(), 5000);
+    });
 });

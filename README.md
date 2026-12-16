@@ -1,44 +1,96 @@
-# PET HUB — All-in-One Pet Care Management and E-Commerce Platform
+# PET HUB
 
-PET HUB brings together a **Pet Clinic**, **Pet Grooming Studio**, **Pet Boarding Facilities**, and **Pet Accessories & Food Shop** in one responsive Python/Flask web application backed by SQLite.
+PET HUB is a Flask application for pet-care information, customer pet profiles,
+clinic and grooming requests, boarding reservations, and a SQLite-backed shop.
+It includes a separate administrator area for managing bookings, service
+catalogs, inventory, and orders.
+It uses server-rendered Jinja templates, vanilla CSS/JavaScript, SQLite, and
+Werkzeug password hashing.
 
-## Current Progress: Stage 1 (Project Setup and Foundation)
+## Local setup
 
-Implemented in Stage 1:
-- Organized Flask project structure (`app.py`, `config.py`, `database/`, `routes/`, `templates/`, `static/`).
-- Separated `DevelopmentConfig` and `ProductionConfig` with safe session cookie settings.
-- Reusable SQLite database connection helper (`database/db.py`) with `PRAGMA foreign_keys = ON`.
-- Initial responsive foundation homepage (`templates/base.html`, `templates/index.html`, `static/css/style.css`, `static/js/main.js`).
+Use Python 3.11 or newer:
 
-## Deploy on Vercel
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python app.py
+```
 
-Vercel finds the `app` object in `app.py` automatically. No `vercel.json` is needed.
+Visit `http://127.0.0.1:5000`. The local SQLite database is
+`database/pet_hub.db` by default. It is created when the Flask app starts;
+tables use `CREATE TABLE IF NOT EXISTS`, and sample products are inserted only
+when the products table is empty. Existing rows are not deleted by startup.
 
-Set these environment variables in the Vercel project settings:
+Set `DATABASE_PATH` to choose another writable SQLite file. Do not point it at
+the committed source tree in production unless the storage is durable.
+Local development generates an ephemeral session key if `SECRET_KEY` is not
+set; sessions expire when the app process restarts.
 
-- `FLASK_ENV` = `production`
-- `SECRET_KEY` = a long random string
+Create the first administrator locally with:
 
-Important limits on Vercel:
+```powershell
+$env:FLASK_ENV = "development"
+flask --app app provision-admin
+```
 
-- The filesystem is read-only, except for `/tmp`. The app puts the SQLite file in `/tmp` when it runs on Vercel.
-- A file in `/tmp` does not persist. Data is lost when the function stops. Use a hosted database before you store real data.
-- Set `DATABASE_PATH` to use a database file at another location.
+The command prompts for the administrator email, name, and a confirmed
+12-character minimum password; it does not create an account with default
+credentials. Customer accounts are stored separately and cannot grant
+themselves administrator access. Keep the provisioned database and production
+session key private.
 
-## Setup & Run Instructions (Windows PowerShell)
+## Tests
 
-1. Create and activate a virtual environment:
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-2. Install dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-3. Run the Flask development server:
-   ```powershell
-   python app.py
-   ```
-4. Open in your browser:
-   - `http://127.0.0.1:5000`
+Install the test tools and run the isolated tests with:
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest -v
+```
+
+Tests use temporary databases and do not write to the local development
+database. `pip check` verifies installed package metadata; `requirements.txt`
+lists Flask and Werkzeug runtime dependencies.
+
+## Production and Vercel limitations
+
+Set `FLASK_ENV=production` and a long random `SECRET_KEY` in the deployment
+environment. When running on Vercel, the app defaults to production mode and
+fails startup if `SECRET_KEY` is absent.
+
+The app's SQLite database on Vercel is placed in `/tmp`. That filesystem is
+ephemeral: SQLite data can disappear between invocations and must not be
+treated as production-persistent storage. Before storing real customer,
+booking, or order data in production, provision a persistent external database
+and explicitly approve/adapt the database integration. This project has not
+been deployed or validated against Vercel in this audit.
+
+SQLite on Vercel is temporary and is not suitable for durable customer,
+booking, or order data. Before production use, provision a persistent external
+database and explicitly approve/adapt the database integration. This project
+has not been deployed or validated against Vercel.
+
+The schema initializer applies additive SQLite column/index changes and keeps
+the existing `boarding_reservations` table. `boarding_bookings` is a
+compatibility view over that table; no existing booking table is replaced.
+Always back up the local database before deployment or manual schema work.
+
+## Current scope and known missing features
+
+Implemented: public information pages, customer registration/login/logout,
+profile updates, pet create/edit/delete, clinic doctor schedules and
+double-booking prevention, configurable clinic/grooming services, boarding
+facility capacity and per-night estimates, product categories and inventory,
+cart, cash-on-delivery or pickup order requests, and administrator management.
+
+Seeded product records and service-page prices are demonstration data. Checkout
+does not process a payment, contact messages do not trigger email notifications,
+and business contact details have not been configured.
+
+Product images are managed through validated HTTPS or local static-image
+references; arbitrary file uploads are not supported. Checkout records an
+order request only and does not process payments. Persistent production data
+requires an external database; no Vercel deployment or external database
+integration has been validated.

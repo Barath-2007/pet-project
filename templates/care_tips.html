@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Pet Care Tips{% endblock %}
+{% block content %}
+<section class="page-hero"><div class="container"><span class="section-tag">Pet care tips</span><h1>Simple habits for lifelong wellbeing</h1><p>Practical education for feeding, grooming, hygiene, activity and preventive care.</p></div></section>
+<section class="section"><div class="container">
+<div class="medical-note"><strong>Educational information only:</strong> this content does not replace professional veterinary diagnosis or treatment.</div>
+<form class="filter-bar" method="get"><label class="search-field"><span>Search tips</span><input name="q" value="{{ query }}" placeholder="Food, grooming, hygiene"></label><label><span>Category</span><select name="category"><option value="">All topics</option>{% for item in ["feeding","grooming","hygiene","exercise","vaccination","wellness"] %}<option value="{{ item }}" {% if category == item %}selected{% endif %}>{{ item|title }}</option>{% endfor %}</select></label><button class="btn btn-primary" type="submit">Find tips</button></form>
+<div class="cards-grid three-cols">{% for tip in tips %}<article class="info-card"><span class="category-pill">{{ tip.category|title }}</span><h3>{{ tip.title }}</h3><p>{{ tip.text }}</p></article>{% else %}<div class="empty-state"><h3>No care tips found</h3><p>Try a broader search.</p></div>{% endfor %}</div>
+</div></section>
+{% endblock %}

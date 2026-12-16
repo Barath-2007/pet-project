@@ -1,0 +1,26 @@
+{% extends "admin/base.html" %}
+{% block page %}
+<header class="admin-topbar">
+    <a class="admin-brand" href="{{ url_for('admin.dashboard') }}">PET HUB <span>ADMIN</span></a>
+    <div><span>{{ admin_user.full_name }}</span><form method="post" action="{{ url_for('admin.logout') }}"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><button type="submit">Sign out</button></form></div>
+</header>
+<div class="admin-layout">
+    <aside class="admin-sidebar" aria-label="Administrator navigation">
+        <a href="{{ url_for('admin.dashboard') }}">Dashboard</a>
+        <a href="{{ url_for('admin.customers') }}">Customers &amp; pets</a>
+        <a href="{{ url_for('admin.doctors') }}">Doctors &amp; availability</a>
+        <a href="{{ url_for('admin.clinic_services') }}">Clinic services</a>
+        <a href="{{ url_for('admin.appointments') }}">Appointments</a>
+        <a href="{{ url_for('admin.grooming_services') }}">Grooming packages</a>
+        <a href="{{ url_for('admin.grooming_bookings') }}">Grooming bookings</a>
+        <a href="{{ url_for('admin.boarding_facilities') }}">Boarding facilities</a>
+        <a href="{{ url_for('admin.boarding_bookings') }}">Boarding reservations</a>
+        <a href="{{ url_for('admin.categories') }}">Product categories</a>
+        <a href="{{ url_for('admin.products') }}">Products &amp; stock</a>
+        <a href="{{ url_for('admin.orders') }}">Orders</a>
+    </aside>
+    <main class="admin-content">
+        {% block admin_content %}{% endblock %}
+    </main>
+</div>
+{% endblock %}

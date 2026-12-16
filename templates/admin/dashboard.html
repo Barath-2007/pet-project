@@ -1,0 +1,15 @@
+{% extends "admin/shell.html" %}
+{% block title %}Admin dashboard | PET HUB{% endblock %}
+{% block admin_content %}
+<div class="admin-page-heading"><div><span class="section-tag">Overview</span><h1>Administrator dashboard</h1><p>Live totals from the PET HUB database.</p></div></div>
+<div class="admin-stat-grid">
+    <article><span>Total customers</span><strong>{{ stats.customers }}</strong><a href="{{ url_for('admin.customers') }}">View customers</a></article>
+    <article><span>Registered pets</span><strong>{{ stats.pets }}</strong><a href="{{ url_for('admin.customers') }}">Manage pets</a></article>
+    <article><span>Clinic appointments</span><strong>{{ stats.appointments }}</strong><a href="{{ url_for('admin.appointments') }}">Manage appointments</a></article>
+    <article><span>Grooming bookings</span><strong>{{ stats.grooming }}</strong><a href="{{ url_for('admin.grooming_bookings') }}">Manage grooming</a></article>
+    <article><span>Boarding reservations</span><strong>{{ stats.boarding }}</strong><a href="{{ url_for('admin.boarding_bookings') }}">Manage boarding</a></article>
+    <article><span>Active products</span><strong>{{ stats.products }}</strong><a href="{{ url_for('admin.products') }}">Manage products</a></article>
+    <article><span>Orders</span><strong>{{ stats.orders }}</strong><a href="{{ url_for('admin.orders') }}">Manage orders</a></article>
+    <article class="{% if stats.low_stock %}admin-stat-warning{% endif %}"><span>Low-stock products</span><strong>{{ stats.low_stock }}</strong><a href="{{ url_for('admin.products') }}">Review stock</a></article>
+</div>
+{% endblock %}

@@ -7,18 +7,26 @@ from database import db
 from routes import register_routes
 
 
-def create_app(config_name=None):
+def create_app(config_name=None, test_config=None):
     """Create and configure the Flask application instance.
 
     Args:
-        config_name: 'development' or 'production'. Defaults to FLASK_ENV or
-            'development'.
+        config_name: 'development' or 'production'. Defaults to FLASK_ENV,
+            otherwise production for imported WSGI apps and development when run
+            directly as a local script.
     """
     if config_name is None:
-        config_name = os.environ.get("FLASK_ENV", "development").lower()
+        config_name = os.environ.get("FLASK_ENV")
+        if config_name is None:
+            config_name = (
+                "production"
+                if os.environ.get("VERCEL") or __name__ != "__main__"
+                else "development"
+            )
+        config_name = config_name.lower()
 
     if config_name not in config_by_name:
-        config_name = "development"
+        raise ValueError(f"Unknown configuration: {config_name}")
 
     app = Flask(
         __name__,
@@ -26,6 +34,8 @@ def create_app(config_name=None):
         static_folder="static",
     )
     app.config.from_object(config_by_name[config_name])
+    if test_config:
+        app.config.update(test_config)
 
     # Guard against running production without a real SECRET_KEY
     if config_name == "production" and not app.config.get("SECRET_KEY"):

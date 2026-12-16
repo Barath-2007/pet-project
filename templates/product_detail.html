@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ product.name }} | Pet Shop{% endblock %}
+{% block content %}
+<section class="page-hero">
+    <div class="container">
+        <span class="section-tag">{{ product.category }}</span>
+        <h1>{{ product.name }}</h1>
+        <p>{{ product.description }}</p>
+    </div>
+</section>
+<section class="section">
+    <div class="container product-detail-layout">
+        <div class="product-art product-detail-art">{{ product.category[0] }}</div>
+        <div class="product-detail-copy">
+            <h2>{{ product.name }}</h2>
+            <p>{{ product.description }}</p>
+            <p class="product-detail-price">₹{{ "%.0f"|format(product.price) }}</p>
+            <p>{{ product.stock }} available</p>
+            {% if current_user %}
+            <form method="post" action="{{ url_for('main.add_to_cart') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="product_id" value="{{ product.id }}">
+                <button class="btn btn-primary" type="submit" {% if product.stock < 1 %}disabled{% endif %}>Add to cart</button>
+            </form>
+            {% else %}
+            <a class="btn btn-outline" href="{{ url_for('main.login') }}">Log in to buy</a>
+            {% endif %}
+            <p><a href="{{ url_for('main.shop') }}">Back to shop</a></p>
+        </div>
+    </div>
+</section>
+{% endblock %}

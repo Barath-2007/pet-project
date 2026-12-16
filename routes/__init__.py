@@ -1,21 +1,863 @@
-"""Routes package for PET HUB.
+"""Application routes for PET HUB."""
 
-Stage 1 registers a clean foundation Blueprint containing only the home route.
-Additional module blueprints (clinic, grooming, boarding, shop, auth, customer,
-and admin) will be registered here in upcoming stages.
-"""
+import re
+import secrets
+import sqlite3
+from functools import wraps
+from datetime import date
+from urllib.parse import urlsplit
 
-from flask import Blueprint, render_template
+from flask import (
+    Blueprint,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from database.business import (
+    available_doctor_slots,
+    boarding_capacity_available,
+    login_is_throttled,
+    record_login_attempt,
+    valid_time,
+)
+from database.db import get_db
+
 
 main_bp = Blueprint("main", __name__)
 
 
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("user_id"):
+            flash("Please log in to access your account.", "error")
+            return redirect(url_for("main.login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+def csrf_token():
+    token = session.get("csrf_token")
+    if not token:
+        token = secrets.token_hex(32)
+        session["csrf_token"] = token
+    return token
+
+
+def validate_csrf():
+    submitted = request.form.get("csrf_token", "")
+    expected = session.get("csrf_token", "")
+    return bool(submitted and expected and secrets.compare_digest(submitted, expected))
+
+
+def owned_pet_id(db, pet_id, user_id):
+    if not pet_id:
+        return None
+    try:
+        pet_id = int(pet_id)
+    except (TypeError, ValueError):
+        return False
+    row = db.execute(
+        "SELECT id FROM pets WHERE id = ? AND user_id = ?", (pet_id, user_id)
+    ).fetchone()
+    return pet_id if row else False
+
+
+def safe_next_url(target):
+    if not target or "\\" in target or any(ord(char) < 32 for char in target):
+        return None
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/") or parsed.path.startswith("//"):
+        return None
+    return target
+
+
+@main_bp.app_context_processor
+def inject_globals():
+    cart_count = 0
+    if session.get("user_id"):
+        cart_count = get_db().execute(
+            "SELECT COALESCE(SUM(quantity), 0) FROM cart_items WHERE user_id = ?",
+            (session["user_id"],),
+        ).fetchone()[0]
+    return {
+        "csrf_token": csrf_token(),
+        "current_user": get_db().execute(
+            "SELECT id, full_name, email, phone FROM users WHERE id = ?",
+            (session.get("user_id"),),
+        ).fetchone()
+        if session.get("user_id")
+        else None,
+        "cart_count": cart_count,
+    }
+
+
 @main_bp.route("/")
 def home():
-    """Render the Stage 1 foundation homepage."""
-    return render_template("index.html")
+    featured = get_db().execute(
+        "SELECT * FROM products WHERE is_featured = 1 AND is_active = 1 ORDER BY id LIMIT 6"
+    ).fetchall()
+    return render_template("index.html", featured=featured)
+
+
+@main_bp.route("/about")
+def about():
+    return render_template("about.html")
+
+
+@main_bp.route("/pet-information")
+def pet_information():
+    query = request.args.get("q", "").strip().lower()
+    category = request.args.get("category", "").strip().lower()
+    pets = [
+        {"name": "Golden Retriever", "category": "dogs", "summary": "Friendly, trainable family dogs that need regular exercise.", "care": "Daily walks, coat brushing, balanced food and social activity."},
+        {"name": "Persian Cat", "category": "cats", "summary": "Calm indoor cats with distinctive long coats.", "care": "Daily brushing, clean litter areas, eye care and indoor enrichment."},
+        {"name": "Budgerigar", "category": "birds", "summary": "Social, intelligent small birds that thrive on interaction.", "care": "Spacious cage, varied diet, daily enrichment and safe flight time."},
+        {"name": "Holland Lop Rabbit", "category": "rabbits", "summary": "Gentle companion rabbits that need a spacious habitat.", "care": "Unlimited hay, fresh greens, chew toys and regular nail care."},
+        {"name": "Syrian Hamster", "category": "other", "summary": "Small, mostly nocturnal pets best housed individually.", "care": "Deep bedding, large enclosure, a balanced diet and a running wheel."},
+        {"name": "Indian Pariah Dog", "category": "dogs", "summary": "Adaptable, resilient and usually low-maintenance dogs.", "care": "Vaccination, parasite control, exercise and positive socialisation."},
+    ]
+    if category:
+        pets = [pet for pet in pets if pet["category"] == category]
+    if query:
+        pets = [pet for pet in pets if query in (pet["name"] + pet["summary"] + pet["care"]).lower()]
+    return render_template("pet_information.html", pets=pets, query=query, category=category)
+
+
+@main_bp.route("/pet-care-tips")
+def care_tips():
+    query = request.args.get("q", "").strip().lower()
+    category = request.args.get("category", "").strip().lower()
+    tips = [
+        {"title": "Build a balanced feeding routine", "category": "feeding", "text": "Choose complete food for the species and life stage. Measure portions and provide fresh water daily."},
+        {"title": "Brush before tangles develop", "category": "grooming", "text": "Use an appropriate brush and keep sessions positive. Avoid cutting close to the skin."},
+        {"title": "Keep the coat and bedding clean", "category": "hygiene", "text": "Clean paws, bedding and living areas routinely. Use pet-safe products and avoid scented harsh chemicals."},
+        {"title": "Make daily movement enjoyable", "category": "exercise", "text": "Use age-appropriate walks, play and enrichment while watching for fatigue or overheating."},
+        {"title": "Stay ahead of preventive care", "category": "vaccination", "text": "Maintain a vaccination and parasite-control schedule with a qualified veterinarian."},
+        {"title": "Notice changes early", "category": "wellness", "text": "Track appetite, thirst, stool, weight and behaviour. Seek veterinary care promptly for persistent changes."},
+    ]
+    if category:
+        tips = [tip for tip in tips if tip["category"] == category]
+    if query:
+        tips = [tip for tip in tips if query in (tip["title"] + tip["text"]).lower()]
+    return render_template("care_tips.html", tips=tips, query=query, category=category)
+
+
+@main_bp.route("/clinic")
+def clinic():
+    services = get_db().execute(
+        "SELECT * FROM clinic_services WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template("service.html", service="clinic", services=services)
+
+
+@main_bp.route("/grooming")
+def grooming():
+    services = get_db().execute(
+        "SELECT * FROM grooming_services WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template("service.html", service="grooming", services=services)
+
+
+@main_bp.route("/boarding")
+def boarding():
+    facilities = get_db().execute(
+        "SELECT * FROM boarding_facilities WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template("service.html", service="boarding", facilities=facilities)
+
+
+@main_bp.route("/shop")
+def shop():
+    query = request.args.get("q", "").strip()
+    category = request.args.get("category", "").strip()
+    db = get_db()
+    sql = """
+        SELECT p.* FROM products p
+        JOIN product_categories c ON c.id = p.category_id
+        WHERE p.is_active = 1 AND c.is_active = 1
+    """
+    params = []
+    if query:
+        sql += " AND (p.name LIKE ? OR p.description LIKE ?)"
+        params += [f"%{query}%", f"%{query}%"]
+    if category:
+        sql += " AND c.name = ?"
+        params.append(category)
+    sql += " ORDER BY p.is_featured DESC, p.name"
+    products = db.execute(sql, params).fetchall()
+    categories = db.execute(
+        "SELECT name AS category FROM product_categories WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template("shop.html", products=products, categories=categories, query=query, category=category)
+
+
+@main_bp.route("/products/<int:product_id>")
+def product_detail(product_id):
+    product = get_db().execute(
+        """
+        SELECT p.* FROM products p
+        JOIN product_categories c ON c.id = p.category_id
+        WHERE p.id = ? AND p.is_active = 1 AND c.is_active = 1
+        """,
+        (product_id,),
+    ).fetchone()
+    if not product:
+        abort(404)
+    return render_template("product_detail.html", product=product)
+
+
+@main_bp.route("/contact", methods=["GET", "POST"])
+def contact():
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip()
+        phone = request.form.get("phone", "").strip()
+        subject = request.form.get("subject", "").strip()
+        message = request.form.get("message", "").strip()
+        if len(name) < 2 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(message) < 10:
+            flash("Please enter your name, a valid email, and a message of at least 10 characters.", "error")
+        else:
+            get_db().execute(
+                "INSERT INTO contact_messages (name, email, phone, subject, message) VALUES (?, ?, ?, ?, ?)",
+                (name, email, phone, subject, message),
+            )
+            get_db().commit()
+            flash("Thank you. Your message has been received.", "success")
+            return redirect(url_for("main.contact"))
+    return render_template("contact.html")
+
+
+@main_bp.route("/register", methods=["GET", "POST"])
+def register():
+    if session.get("user_id"):
+        return redirect(url_for("main.dashboard"))
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        full_name = request.form.get("full_name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        phone = request.form.get("phone", "").strip()
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        db = get_db()
+        if len(full_name) < 2:
+            flash("Enter your full name.", "error")
+        elif not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            flash("Enter a valid email address.", "error")
+        elif len(phone) < 7:
+            flash("Enter a valid phone number.", "error")
+        elif len(password) < 8 or len(password) > 128:
+            flash("Password must contain between 8 and 128 characters.", "error")
+        elif password != confirm:
+            flash("Passwords do not match.", "error")
+        elif db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone():
+            flash("An account with this email already exists.", "error")
+        else:
+            try:
+                cursor = db.execute(
+                    "INSERT INTO users (full_name, email, phone, password_hash) VALUES (?, ?, ?, ?)",
+                    (full_name, email, phone, generate_password_hash(password)),
+                )
+                db.commit()
+            except sqlite3.IntegrityError:
+                db.rollback()
+                flash("An account with this email already exists.", "error")
+                return render_template("auth.html", mode="register")
+            session.clear()
+            session["user_id"] = cursor.lastrowid
+            session["csrf_token"] = csrf_token()
+            flash("Welcome to PET HUB. Your account is ready.", "success")
+            return redirect(url_for("main.dashboard"))
+    return render_template("auth.html", mode="register")
+
+
+@main_bp.route("/login", methods=["GET", "POST"])
+def login():
+    if session.get("user_id"):
+        return redirect(url_for("main.dashboard"))
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        db = get_db()
+        remote_addr = request.remote_addr or ""
+        if login_is_throttled(db, "customer", email, remote_addr):
+            flash("Too many login attempts. Try again in 15 minutes.", "error")
+            return render_template("auth.html", mode="login"), 429
+        user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        valid_credentials = bool(
+            user and check_password_hash(user["password_hash"], password)
+        )
+        record_login_attempt(db, "customer", email, remote_addr, valid_credentials)
+        if not valid_credentials:
+            flash("Email or password is incorrect.", "error")
+        else:
+            session.clear()
+            session["user_id"] = user["id"]
+            session["csrf_token"] = csrf_token()
+            session.permanent = True
+            flash("You are now logged in.", "success")
+            next_url = safe_next_url(request.args.get("next"))
+            return redirect(next_url or url_for("main.dashboard"))
+    return render_template("auth.html", mode="login")
+
+
+@main_bp.route("/logout", methods=["POST"])
+@login_required
+def logout():
+    if not validate_csrf():
+        abort(403)
+    session.clear()
+    flash("You have been logged out.", "success")
+    return redirect(url_for("main.home"))
+
+
+@main_bp.route("/dashboard")
+@login_required
+def dashboard():
+    user_id = session["user_id"]
+    db = get_db()
+    pet_count = db.execute("SELECT COUNT(*) FROM pets WHERE user_id = ?", (user_id,)).fetchone()[0]
+    appointments = db.execute("SELECT * FROM appointments WHERE user_id = ? ORDER BY appointment_date DESC LIMIT 3", (user_id,)).fetchall()
+    grooming = db.execute("SELECT * FROM grooming_bookings WHERE user_id = ? ORDER BY booking_date DESC LIMIT 3", (user_id,)).fetchall()
+    boarding = db.execute("SELECT * FROM boarding_reservations WHERE user_id = ? ORDER BY check_in DESC LIMIT 3", (user_id,)).fetchall()
+    orders = db.execute("SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 3", (user_id,)).fetchall()
+    return render_template("dashboard.html", pet_count=pet_count, appointments=appointments, grooming=grooming, boarding=boarding, orders=orders)
+
+
+@main_bp.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    db = get_db()
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        full_name = request.form.get("full_name", "").strip()
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        if len(full_name) < 2 or len(phone) < 7 or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            flash("Please provide a valid name, email and phone number.", "error")
+        else:
+            try:
+                db.execute("UPDATE users SET full_name = ?, email = ?, phone = ? WHERE id = ?", (full_name, email, phone, session["user_id"]))
+                db.commit()
+                flash("Profile updated.", "success")
+            except sqlite3.IntegrityError:
+                db.rollback()
+                flash("That email address is already in use.", "error")
+    user = db.execute("SELECT * FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+    return render_template("profile.html", user=user)
+
+
+@main_bp.route("/pets", methods=["GET", "POST"])
+@login_required
+def pets():
+    db = get_db()
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        action = request.form.get("action")
+        if action == "delete":
+            db.execute("DELETE FROM pets WHERE id = ? AND user_id = ?", (request.form.get("pet_id"), session["user_id"]))
+            db.commit()
+            flash("Pet removed.", "success")
+        elif action == "edit":
+            pet_id = owned_pet_id(db, request.form.get("pet_id"), session["user_id"])
+            name = request.form.get("name", "").strip()
+            species = request.form.get("species", "").strip().title()
+            breed = request.form.get("breed", "").strip()
+            age = request.form.get("age_years", "").strip()
+            weight = request.form.get("weight_kg", "").strip()
+            try:
+                age_value = int(age) if age else None
+                weight_value = float(weight) if weight else None
+                valid_measurements = (
+                    (age_value is None or 0 <= age_value <= 100)
+                    and (weight_value is None or 0 < weight_value <= 1000)
+                )
+            except ValueError:
+                valid_measurements = False
+                age_value = weight_value = None
+            if pet_id is False:
+                flash("Pet not found in your account.", "error")
+            elif not name or species not in {"Dog", "Cat", "Bird", "Rabbit", "Other"} or not valid_measurements:
+                flash("Enter a valid pet name, species, age and weight.", "error")
+            else:
+                db.execute(
+                    "UPDATE pets SET name = ?, species = ?, breed = ?, age_years = ?, weight_kg = ? WHERE id = ? AND user_id = ?",
+                    (name, species, breed or None, age_value, weight_value, pet_id, session["user_id"]),
+                )
+                db.commit()
+                flash("Pet profile updated.", "success")
+        else:
+            name = request.form.get("name", "").strip()
+            species = request.form.get("species", "").strip()
+            breed = request.form.get("breed", "").strip()
+            age = request.form.get("age_years", "").strip()
+            weight = request.form.get("weight_kg", "").strip()
+            try:
+                age_value = int(age) if age else None
+                weight_value = float(weight) if weight else None
+                valid_measurements = (
+                    (age_value is None or 0 <= age_value <= 100)
+                    and (weight_value is None or 0 < weight_value <= 1000)
+                )
+            except ValueError:
+                valid_measurements = False
+                age_value = weight_value = None
+            species = species.title()
+            if len(name) < 1 or species not in {"Dog", "Cat", "Bird", "Rabbit", "Other"}:
+                flash("Pet name and a valid species are required.", "error")
+            elif not valid_measurements:
+                flash("Enter a valid age and weight.", "error")
+            else:
+                db.execute(
+                    "INSERT INTO pets (user_id, name, species, breed, age_years, weight_kg) VALUES (?, ?, ?, ?, ?, ?)",
+                    (session["user_id"], name, species, breed or None, age_value, weight_value),
+                )
+                db.commit()
+                flash("Pet added to your profile.", "success")
+    pets_list = db.execute("SELECT * FROM pets WHERE user_id = ? ORDER BY name", (session["user_id"],)).fetchall()
+    return render_template("pets.html", pets=pets_list)
+
+
+@main_bp.route("/clinic-appointments", methods=["GET", "POST"])
+@login_required
+def clinic_appointments():
+    db = get_db()
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        pet_id = owned_pet_id(db, request.form.get("pet_id"), session["user_id"])
+        doctor_id = request.form.get("doctor_id", "").strip()
+        service_id = request.form.get("clinic_service_id", "").strip()
+        appointment_date = request.form.get("appointment_date", "").strip()
+        appointment_time = request.form.get("appointment_time", "").strip()
+        notes = request.form.get("notes", "").strip()
+        try:
+            doctor_id = int(doctor_id)
+            service_id = int(service_id)
+        except ValueError:
+            doctor_id = service_id = 0
+        try:
+            valid_date = date.fromisoformat(appointment_date) >= date.today()
+        except ValueError:
+            valid_date = False
+        doctor = db.execute(
+            "SELECT id FROM doctors WHERE id = ? AND is_active = 1", (doctor_id,)
+        ).fetchone()
+        service = db.execute(
+            "SELECT * FROM clinic_services WHERE id = ? AND is_active = 1",
+            (service_id,),
+        ).fetchone()
+        if pet_id is False:
+            flash("Select one of your own pets.", "error")
+        elif not doctor or not service:
+            flash("Select an available doctor and clinic service.", "error")
+        elif not valid_date or not valid_time(appointment_time):
+            flash("Choose a future date and valid appointment time.", "error")
+        else:
+            db.execute("BEGIN IMMEDIATE")
+            current_selection = db.execute(
+                """
+                SELECT d.id AS doctor_id, s.id AS service_id
+                FROM doctors d CROSS JOIN clinic_services s
+                WHERE d.id = ? AND d.is_active = 1
+                  AND s.id = ? AND s.is_active = 1
+                """,
+                (doctor_id, service_id),
+            ).fetchone()
+            slots = available_doctor_slots(db, doctor_id, appointment_date)
+            if not current_selection:
+                db.rollback()
+                flash("That doctor or clinic service is no longer available.", "error")
+            elif appointment_time not in slots:
+                db.rollback()
+                flash("That doctor is unavailable at the selected time.", "error")
+            else:
+                service = db.execute(
+                    "SELECT * FROM clinic_services WHERE id = ?", (service_id,)
+                ).fetchone()
+                try:
+                    db.execute(
+                        """
+                        INSERT INTO appointments
+                            (user_id, pet_id, service_type, appointment_date,
+                             appointment_time, notes, doctor_id, clinic_service_id,
+                             fee_at_booking)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            session["user_id"], pet_id, service["name"],
+                            appointment_date, appointment_time, notes, doctor_id,
+                            service_id, service["consultation_fee"],
+                        ),
+                    )
+                    db.commit()
+                    flash("Clinic appointment requested.", "success")
+                except sqlite3.IntegrityError:
+                    db.rollback()
+                    flash("That doctor’s time slot was just booked. Select another.", "error")
+    pets_list = db.execute("SELECT * FROM pets WHERE user_id = ?", (session["user_id"],)).fetchall()
+    appointments = db.execute(
+        """
+        SELECT a.*, p.name AS pet_name, d.full_name AS doctor_name
+        FROM appointments a
+        LEFT JOIN pets p ON p.id = a.pet_id
+        LEFT JOIN doctors d ON d.id = a.doctor_id
+        WHERE a.user_id = ? ORDER BY a.appointment_date DESC, a.appointment_time
+        """,
+        (session["user_id"],),
+    ).fetchall()
+    doctors = db.execute(
+        "SELECT id, full_name, specialty FROM doctors WHERE is_active = 1 ORDER BY full_name"
+    ).fetchall()
+    services = db.execute(
+        "SELECT id, name, consultation_fee FROM clinic_services WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template(
+        "appointments.html", pets=pets_list, appointments=appointments,
+        doctors=doctors, services=services,
+    )
+
+
+@main_bp.route("/clinic-availability")
+@login_required
+def clinic_availability():
+    doctor_id = request.args.get("doctor_id", "")
+    appointment_date = request.args.get("date", "")
+    doctor = get_db().execute(
+        "SELECT id FROM doctors WHERE id = ? AND is_active = 1", (doctor_id,)
+    ).fetchone()
+    if not doctor or not appointment_date:
+        return {"slots": []}
+    return {"slots": available_doctor_slots(get_db(), doctor["id"], appointment_date)}
+
+
+@main_bp.route("/grooming-bookings", methods=["GET", "POST"])
+@login_required
+def grooming_bookings():
+    db = get_db()
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        pet_id = owned_pet_id(db, request.form.get("pet_id"), session["user_id"])
+        service_id = request.form.get("grooming_service_id", "").strip()
+        booking_date = request.form.get("booking_date", "").strip()
+        booking_time = request.form.get("booking_time", "").strip()
+        try:
+            service_id = int(service_id)
+        except ValueError:
+            service_id = 0
+        service = db.execute(
+            "SELECT * FROM grooming_services WHERE id = ? AND is_active = 1",
+            (service_id,),
+        ).fetchone()
+        try:
+            valid_date = date.fromisoformat(booking_date) >= date.today()
+        except ValueError:
+            valid_date = False
+        if pet_id is False:
+            flash("Select one of your own pets.", "error")
+        elif not service:
+            flash("Select an available grooming package.", "error")
+        elif not valid_date or not valid_time(booking_time):
+            flash("Choose a future date and valid booking time.", "error")
+        else:
+            db.execute("BEGIN IMMEDIATE")
+            service = db.execute(
+                "SELECT * FROM grooming_services WHERE id = ? AND is_active = 1",
+                (service_id,),
+            ).fetchone()
+            if not service:
+                db.rollback()
+                flash("That grooming package is no longer available.", "error")
+            else:
+                db.execute(
+                    """
+                    INSERT INTO grooming_bookings
+                        (user_id, pet_id, package, booking_date, booking_time,
+                         grooming_service_id, price_at_booking)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session["user_id"], pet_id, service["name"], booking_date,
+                        booking_time, service_id, service["price"],
+                    ),
+                )
+                db.commit()
+                flash("Grooming booking requested.", "success")
+    pets_list = db.execute("SELECT * FROM pets WHERE user_id = ?", (session["user_id"],)).fetchall()
+    bookings = db.execute(
+        "SELECT g.*, p.name AS pet_name FROM grooming_bookings g LEFT JOIN pets p ON p.id = g.pet_id WHERE g.user_id = ? ORDER BY g.booking_date DESC",
+        (session["user_id"],),
+    ).fetchall()
+    services = db.execute(
+        "SELECT id, name, price, duration_minutes FROM grooming_services WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template(
+        "grooming_bookings.html", pets=pets_list, bookings=bookings, services=services
+    )
+
+
+@main_bp.route("/boarding-reservations", methods=["GET", "POST"])
+@login_required
+def boarding_reservations():
+    db = get_db()
+    if request.method == "POST":
+        if not validate_csrf():
+            abort(403)
+        pet_id = owned_pet_id(db, request.form.get("pet_id"), session["user_id"])
+        facility_id = request.form.get("facility_id", "").strip()
+        check_in = request.form.get("check_in", "").strip()
+        check_out = request.form.get("check_out", "").strip()
+        special_notes = request.form.get("special_notes", "").strip()
+        try:
+            facility_id = int(facility_id)
+        except ValueError:
+            facility_id = 0
+        facility = db.execute(
+            "SELECT * FROM boarding_facilities WHERE id = ? AND is_active = 1",
+            (facility_id,),
+        ).fetchone()
+        try:
+            nights = (date.fromisoformat(check_out) - date.fromisoformat(check_in)).days
+            valid_dates = date.fromisoformat(check_in) >= date.today() and 1 <= nights <= 365
+        except ValueError:
+            valid_dates = False
+            nights = 0
+        if pet_id is False:
+            flash("Select one of your own pets.", "error")
+        elif not facility:
+            flash("Select an available boarding facility.", "error")
+        elif not valid_dates:
+            flash("Select a valid stay between 1 and 365 nights.", "error")
+        else:
+            db.execute("BEGIN IMMEDIATE")
+            facility = db.execute(
+                "SELECT * FROM boarding_facilities WHERE id = ? AND is_active = 1",
+                (facility_id,),
+            ).fetchone()
+            if not facility:
+                db.rollback()
+                flash("That boarding facility is no longer available.", "error")
+            elif not boarding_capacity_available(db, facility_id, check_in, check_out):
+                db.rollback()
+                flash("That facility is full for one or more requested dates.", "error")
+            else:
+                total = nights * facility["daily_rate"]
+                db.execute(
+                    """
+                    INSERT INTO boarding_reservations
+                        (user_id, pet_id, room_type, check_in, check_out,
+                         special_notes, facility_id, estimated_charge)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        session["user_id"], pet_id, facility["accommodation_type"],
+                        check_in, check_out, special_notes, facility_id, total,
+                    ),
+                )
+                db.commit()
+                flash(f"Boarding reservation requested. Estimated total: ₹{total:.2f}.", "success")
+    pets_list = db.execute("SELECT * FROM pets WHERE user_id = ?", (session["user_id"],)).fetchall()
+    reservations = db.execute(
+        """
+        SELECT b.*, p.name AS pet_name, f.name AS facility_name
+        FROM boarding_reservations b
+        LEFT JOIN pets p ON p.id = b.pet_id
+        LEFT JOIN boarding_facilities f ON f.id = b.facility_id
+        WHERE b.user_id = ? ORDER BY b.check_in DESC
+        """,
+        (session["user_id"],),
+    ).fetchall()
+    facilities = db.execute(
+        "SELECT id, name, accommodation_type, daily_rate, capacity FROM boarding_facilities WHERE is_active = 1 ORDER BY name"
+    ).fetchall()
+    return render_template(
+        "boarding_reservations.html", pets=pets_list,
+        reservations=reservations, facilities=facilities,
+    )
+
+
+@main_bp.route("/bookings/<booking_type>/<int:booking_id>/cancel", methods=["POST"])
+@login_required
+def cancel_booking(booking_type, booking_id):
+    if not validate_csrf():
+        abort(403)
+    tables = {
+        "appointment": ("appointments", "id"),
+        "grooming": ("grooming_bookings", "id"),
+        "boarding": ("boarding_reservations", "id"),
+    }
+    if booking_type not in tables:
+        abort(404)
+    table, id_column = tables[booking_type]
+    cursor = get_db().execute(
+        f"UPDATE {table} SET status = 'Cancelled' WHERE {id_column} = ? AND user_id = ? AND status = 'Pending'",
+        (booking_id, session["user_id"]),
+    )
+    get_db().commit()
+    if cursor.rowcount:
+        flash("Booking cancelled.", "success")
+    else:
+        flash("Booking could not be cancelled.", "error")
+    endpoints = {
+        "appointment": "main.clinic_appointments",
+        "grooming": "main.grooming_bookings",
+        "boarding": "main.boarding_reservations",
+    }
+    return redirect(url_for(endpoints[booking_type]))
+
+
+@main_bp.route("/cart")
+@login_required
+def cart():
+    db = get_db()
+    items = db.execute(
+        "SELECT c.id, c.quantity, p.* FROM cart_items c JOIN products p ON p.id = c.product_id WHERE c.user_id = ?",
+        (session["user_id"],),
+    ).fetchall()
+    total = sum(item["quantity"] * item["price"] for item in items)
+    return render_template("cart.html", items=items, total=total)
+
+
+@main_bp.route("/cart/update", methods=["POST"])
+@login_required
+def update_cart():
+    if not validate_csrf():
+        abort(403)
+    db = get_db()
+    product_id = request.form.get("product_id")
+    action = request.form.get("action")
+    item = db.execute(
+        "SELECT c.*, p.stock FROM cart_items c JOIN products p ON p.id = c.product_id WHERE c.user_id = ? AND c.product_id = ?",
+        (session["user_id"], product_id),
+    ).fetchone()
+    if item:
+        if action == "remove" or item["quantity"] <= 1 and action == "decrease":
+            db.execute("DELETE FROM cart_items WHERE id = ?", (item["id"],))
+        elif action == "increase" and item["quantity"] < item["stock"]:
+            db.execute("UPDATE cart_items SET quantity = quantity + 1 WHERE id = ?", (item["id"],))
+        elif action == "decrease":
+            db.execute("UPDATE cart_items SET quantity = quantity - 1 WHERE id = ?", (item["id"],))
+        db.commit()
+    return redirect(url_for("main.cart"))
+
+
+@main_bp.route("/cart/add", methods=["POST"])
+@login_required
+def add_to_cart():
+    if not validate_csrf():
+        abort(403)
+    product_id = request.form.get("product_id")
+    db = get_db()
+    product = db.execute(
+        "SELECT * FROM products WHERE id = ? AND is_active = 1", (product_id,)
+    ).fetchone()
+    if not product or product["stock"] < 1:
+        flash("This product is currently unavailable.", "error")
+    else:
+        existing = db.execute(
+            "SELECT * FROM cart_items WHERE user_id = ? AND product_id = ?",
+            (session["user_id"], product_id),
+        ).fetchone()
+        if existing:
+            if existing["quantity"] < product["stock"]:
+                db.execute("UPDATE cart_items SET quantity = quantity + 1 WHERE id = ?", (existing["id"],))
+        else:
+            db.execute("INSERT INTO cart_items (user_id, product_id, quantity) VALUES (?, ?, 1)", (session["user_id"], product_id))
+        db.commit()
+        flash("Added to your shopping cart.", "success")
+    return redirect(url_for("main.shop"))
+
+
+@main_bp.route("/checkout", methods=["POST"])
+@login_required
+def checkout():
+    if not validate_csrf():
+        abort(403)
+    db = get_db()
+    address = request.form.get("delivery_address", "").strip()
+    payment_method = request.form.get("payment_method", "Cash on Delivery")
+    if payment_method not in {"Cash on Delivery", "Pay at Shop/Clinic"}:
+        flash("Choose a supported payment method.", "error")
+        return redirect(url_for("main.cart"))
+    if payment_method == "Cash on Delivery" and len(address) < 10:
+        flash("Enter a complete delivery address.", "error")
+        return redirect(url_for("main.cart"))
+    if payment_method == "Pay at Shop/Clinic":
+        address = "Pickup at shop/clinic"
+
+    db.execute("BEGIN IMMEDIATE")
+    items = db.execute(
+        "SELECT c.quantity, p.* FROM cart_items c JOIN products p ON p.id = c.product_id WHERE c.user_id = ?",
+        (session["user_id"],),
+    ).fetchall()
+    if not items:
+        db.rollback()
+        flash("Your cart is empty.", "error")
+        return redirect(url_for("main.cart"))
+    if any(
+        item["quantity"] < 1 or item["quantity"] > item["stock"]
+        or not item["is_active"]
+        for item in items
+    ):
+        db.rollback()
+        flash("One or more cart quantities exceed available stock. Review your cart.", "error")
+        return redirect(url_for("main.cart"))
+
+    total = sum(item["quantity"] * item["price"] for item in items)
+    cursor = db.execute(
+        "INSERT INTO orders (user_id, total, status, delivery_address, payment_method) VALUES (?, ?, ?, ?, ?)",
+        (
+            session["user_id"], total, "Pending confirmation", address,
+            payment_method,
+        ),
+    )
+    for item in items:
+        db.execute(
+            "INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price) VALUES (?, ?, ?, ?, ?)",
+            (
+                cursor.lastrowid, item["id"], item["name"], item["quantity"],
+                item["price"],
+            ),
+        )
+        updated = db.execute(
+            "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+            (item["quantity"], item["id"], item["quantity"]),
+        )
+        if updated.rowcount != 1:
+            db.rollback()
+            flash("Product stock changed. Review your cart and try again.", "error")
+            return redirect(url_for("main.cart"))
+    db.execute("DELETE FROM cart_items WHERE user_id = ?", (session["user_id"],))
+    db.commit()
+    flash("Order request submitted. No payment was processed.", "success")
+    return redirect(url_for("main.order_history"))
+
+
+@main_bp.route("/orders")
+@login_required
+def order_history():
+    db = get_db()
+    orders = db.execute("SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC", (session["user_id"],)).fetchall()
+    return render_template("orders.html", orders=orders)
 
 
 def register_routes(app):
-    """Attach all active blueprints to the Flask application."""
     app.register_blueprint(main_bp)
+    from routes.admin import admin_bp, register_admin_cli
+
+    app.register_blueprint(admin_bp)
+    register_admin_cli(app)

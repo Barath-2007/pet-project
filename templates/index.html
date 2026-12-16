@@ -22,12 +22,12 @@
                     <span>Clinic, Grooming, Boarding &amp; Shop</span>
                 </div>
                 <div class="highlight-item">
-                    <strong>7 Days Open</strong>
-                    <span>8:00 AM – 8:00 PM Daily</span>
+                    <strong>Online Requests</strong>
+                    <span>Manage care requests from one place</span>
                 </div>
                 <div class="highlight-item">
-                    <strong>Pet-First Team</strong>
-                    <span>Caring Vets &amp; Stylists</span>
+                    <strong>Care Essentials</strong>
+                    <span>Guides, products and pet profiles</span>
                 </div>
             </div>
         </div>
@@ -53,7 +53,7 @@
                         <span class="card-label">Integrated Platform</span>
                         <p class="card-title">Health, Hygiene, Stay &amp; Nutrition</p>
                     </div>
-                    <span class="status-pill">Foundation Live</span>
+                    <span class="status-pill">Care starts here</span>
                 </div>
             </div>
         </div>
@@ -73,6 +73,7 @@
 
         <div class="cards-grid four-cols">
             <article class="service-card">
+                <a href="{{ url_for('main.clinic') }}">
                 <div class="service-icon">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 6v12M6 12h12"/>
@@ -81,9 +82,11 @@
                 </div>
                 <h3>Pet Clinic</h3>
                 <p>Routine health checkups, vaccinations, and consultations with experienced veterinary doctors.</p>
+                </a>
             </article>
 
             <article class="service-card">
+                <a href="{{ url_for('main.grooming') }}">
                 <div class="service-icon">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <circle cx="6" cy="6" r="3"/>
@@ -95,9 +98,11 @@
                 </div>
                 <h3>Pet Grooming</h3>
                 <p>Stress-free bathing, coat trimming, nail clipping, ear cleaning, and gentle hygiene packages.</p>
+                </a>
             </article>
 
             <article class="service-card">
+                <a href="{{ url_for('main.boarding') }}">
                 <div class="service-icon">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
@@ -106,9 +111,11 @@
                 </div>
                 <h3>Pet Boarding</h3>
                 <p>Clean, supervised overnight suites and attentive daily care while you travel with peace of mind.</p>
+                </a>
             </article>
 
             <article class="service-card">
+                <a href="{{ url_for('main.shop') }}">
                 <div class="service-icon">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/>
@@ -118,10 +125,31 @@
                 </div>
                 <h3>Pet Food &amp; Shop</h3>
                 <p>Nutritious meals, treats, toys, collars, beds, and grooming essentials curated for happy pets.</p>
+                </a>
             </article>
         </div>
     </div>
 </section>
+
+{% if featured %}
+<section class="section content-section">
+    <div class="container">
+        <div class="section-header"><span class="section-tag">Featured products</span><h2>Popular picks for everyday pet care</h2></div>
+        <div class="cards-grid three-cols">
+            {% for product in featured %}
+            <article class="product-card">
+                <div class="product-art">{{ product.category[0] }}</div>
+                <span class="category-pill">{{ product.category }}</span>
+                <h3>{{ product.name }}</h3>
+                <p>{{ product.description }}</p>
+                <div class="product-meta"><strong>₹{{ "%.0f"|format(product.price) }}</strong></div>
+                <a class="btn btn-primary btn-full" href="{{ url_for('main.product_detail', product_id=product.id) }}">View product</a>
+            </article>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+{% endif %}
 
 <!-- Why Choose PET HUB Section -->
 <section class="section why-section" id="why-pet-hub">

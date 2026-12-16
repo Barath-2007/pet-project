@@ -1,0 +1,16 @@
+{% extends "admin/base.html" %}
+{% block title %}Administrator sign in | PET HUB{% endblock %}
+{% block page %}
+<main class="admin-login-wrap">
+    <form class="admin-login-card" method="post">
+        <span class="section-tag">Restricted access</span>
+        <h1>Administrator sign in</h1>
+        <p>Customer accounts cannot access administrator tools.</p>
+        <input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}">
+        <label>Email<input name="email" type="email" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn btn-primary btn-full" type="submit">Sign in</button>
+        <a class="admin-back-link" href="{{ url_for('main.home') }}">Return to PET HUB</a>
+    </form>
+</main>
+{% endblock %}

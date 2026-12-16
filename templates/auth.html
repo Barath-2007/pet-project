@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ "Create account" if mode == "register" else "Log in" }}{% endblock %}
+{% block content %}
+<section class="auth-section"><div class="container auth-layout"><div class="auth-panel"><span class="section-tag">PET HUB account</span><h1>{{ "Create your pet-care account" if mode == "register" else "Welcome back" }}</h1><p>{{ "Save pets, book services and manage orders in one place." if mode == "register" else "Sign in to manage your appointments, bookings and shopping." }}</p></div>
+<form class="form-card auth-form" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% if mode == "register" %}<label>Full name<input name="full_name" required minlength="2" autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="email"></label><label>Phone number<input name="phone" required autocomplete="tel"></label><label>Password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><label>Confirm password<input name="confirm_password" type="password" required minlength="8" autocomplete="new-password"></label><button class="btn btn-primary btn-full" type="submit">Create account</button><p class="auth-switch">Already have an account? <a href="{{ url_for('main.login') }}">Log in</a></p>
+{% else %}<label>Email<input name="email" type="email" required autocomplete="email"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn btn-primary btn-full" type="submit">Log in</button><p class="auth-switch">New to PET HUB? <a href="{{ url_for('main.register') }}">Create account</a></p>{% endif %}
+</form></div></section>
+{% endblock %}

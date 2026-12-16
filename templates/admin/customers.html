@@ -1,0 +1,10 @@
+{% extends "admin/shell.html" %}
+{% block title %}Customers | PET HUB Admin{% endblock %}
+{% block admin_content %}
+<div class="admin-page-heading"><div><span class="section-tag">Accounts</span><h1>Customers</h1></div></div>
+<form class="admin-toolbar" method="get"><label>Search customers<input name="q" value="{{ query }}" placeholder="Name, email or phone"></label><button class="btn btn-primary" type="submit">Search</button></form>
+<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Created</th><th></th></tr></thead><tbody>
+{% for customer in customers %}<tr><td>{{ customer.full_name }}</td><td>{{ customer.email }}</td><td>{{ customer.phone }}</td><td>{{ customer.created_at }}</td><td><a class="admin-link" href="{{ url_for('admin.customer_detail', user_id=customer.id) }}">View account</a></td></tr>
+{% else %}<tr><td colspan="5">No customers found.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}
