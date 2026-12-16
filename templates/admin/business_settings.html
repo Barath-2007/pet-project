@@ -1,0 +1,78 @@
+{% extends "admin/shell.html" %}
+{% block title %}Business Settings | PET HUB Admin{% endblock %}
+{% block admin_content %}
+<div class="admin-page-heading">
+    <div>
+        <span class="section-tag">Configuration</span>
+        <h1>Business Settings</h1>
+        <p>Configure business information displayed across the website.</p>
+    </div>
+</div>
+
+<section class="admin-panel">
+    <h2>Business Information</h2>
+    <form class="admin-form-grid" method="post">
+        <input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}">
+
+        <label>Business Name
+            <input name="business_name" value="{{ settings.business_name }}" required maxlength="150">
+        </label>
+
+        <label>Business Email
+            <input name="business_email" type="email" value="{{ settings.business_email or '' }}" maxlength="200">
+        </label>
+
+        <label>Contact Phone
+            <input name="contact_phone" value="{{ settings.contact_phone or '' }}" maxlength="50">
+        </label>
+
+        <label>Working Days
+            <input name="working_days" value="{{ settings.working_days or '' }}" maxlength="50" placeholder="e.g., Monday-Friday">
+        </label>
+
+        <label>Opening Hours
+            <input name="opening_hours" type="time" value="{{ settings.opening_hours or '' }}">
+        </label>
+
+        <label>Closing Hours
+            <input name="closing_hours" type="time" value="{{ settings.closing_hours or '' }}">
+        </label>
+
+        <label style="grid-column: 1 / -1;">Business Address
+            <textarea name="business_address" rows="3">{{ settings.business_address or '' }}</textarea>
+        </label>
+
+        <label style="grid-column: 1 / -1;">Business Description
+            <textarea name="business_description" rows="4">{{ settings.business_description or '' }}</textarea>
+        </label>
+
+        <button class="btn btn-primary" style="grid-column: 1 / -1;">Save Settings</button>
+    </form>
+</section>
+
+<section class="admin-panel">
+    <h2>Preview</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem;">
+        <div style="padding: 1rem; background: #fafafa; border-radius: 8px; border: 1px solid #e1e6e2;">
+            <strong>Footer Business Name:</strong>
+            <p>{{ settings.business_name }}</p>
+        </div>
+        <div style="padding: 1rem; background: #fafafa; border-radius: 8px; border: 1px solid #e1e6e2;">
+            <strong>Footer Address:</strong>
+            <p>{{ settings.business_address or '(not set)' }}</p>
+        </div>
+        <div style="padding: 1rem; background: #fafafa; border-radius: 8px; border: 1px solid #e1e6e2;">
+            <strong>Footer Phone:</strong>
+            <p>{{ settings.contact_phone or '(not set)' }}</p>
+        </div>
+        <div style="padding: 1rem; background: #fafafa; border-radius: 8px; border: 1px solid #e1e6e2;">
+            <strong>Footer Email:</strong>
+            <p>{{ settings.business_email or '(not set)' }}</p>
+        </div>
+        <div style="padding: 1rem; background: #fafafa; border-radius: 8px; border: 1px solid #e1e6e2;">
+            <strong>Footer Hours:</strong>
+            <p>{% if settings.working_days %}{{ settings.working_days }}{% else %}(not set){% endif %} {% if settings.opening_hours and settings.closing_hours %}{{ settings.opening_hours }} - {{ settings.closing_hours }}{% endif %}</p>
+        </div>
+    </div>
+</section>
+{% endblock %}

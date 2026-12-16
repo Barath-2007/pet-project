@@ -11,5 +11,132 @@
     <article><span>Active products</span><strong>{{ stats.products }}</strong><a href="{{ url_for('admin.products') }}">Manage products</a></article>
     <article><span>Orders</span><strong>{{ stats.orders }}</strong><a href="{{ url_for('admin.orders') }}">Manage orders</a></article>
     <article class="{% if stats.low_stock %}admin-stat-warning{% endif %}"><span>Low-stock products</span><strong>{{ stats.low_stock }}</strong><a href="{{ url_for('admin.products') }}">Review stock</a></article>
+    <article><span>Completed order value</span><strong>₹{{ "%.2f"|format(stats.completed_value) }}</strong></article>
+    <article><span>Pending orders</span><strong>{{ stats.pending_orders }}</strong><a href="{{ url_for('admin.orders') }}">View orders</a></article>
 </div>
+
+<div class="admin-panel" style="margin-top: 1.5rem;">
+    <h2>Monthly Orders</h2>
+    <canvas id="monthlyOrdersChart" height="100"></canvas>
+</div>
+
+<div class="admin-panel" style="margin-top: 1.5rem;">
+    <h2>Monthly Sales (₹)</h2>
+    <canvas id="monthlySalesChart" height="100"></canvas>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; margin-top: 1.5rem;">
+    <div class="admin-panel">
+        <h2>Booking Distribution</h2>
+        <canvas id="bookingDistributionChart" height="180"></canvas>
+    </div>
+    <div class="admin-panel">
+        <h2>Popular Products</h2>
+        {% if stats.popular_products %}
+        <table class="admin-table" style="min-width: auto;">
+            <thead><tr><th>Product</th><th>Units Sold</th></tr></thead>
+            <tbody>
+            {% for product in stats.popular_products %}
+            <tr><td>{{ product.name }}</td><td>{{ product.total_sold }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="muted">No order data available yet.</p>
+        {% endif %}
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    // Monthly Orders Chart
+    const monthlyOrdersData = {{ stats.monthly_orders | tojson }};
+    const months = Object.keys(monthlyOrdersData).sort();
+    const ordersValues = months.map(m => monthlyOrdersData[m] || 0);
+
+    new Chart(document.getElementById('monthlyOrdersChart'), {
+        type: 'bar',
+        data: {
+            labels: months.map(m => {
+                const [year, month] = m.split('-');
+                return new Date(year, month - 1).toLocaleString('default', { month: 'short', year: 'numeric' });
+            }),
+            datasets: [{
+                label: 'Orders',
+                data: ordersValues,
+                backgroundColor: '#173F35',
+                borderRadius: 4,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+            },
+            scales: {
+                y: { beginAtZero: true, ticks: { stepSize: 1 } }
+            }
+        }
+    });
+
+    // Monthly Sales Chart
+    const monthlySalesData = {{ stats.monthly_sales | tojson }};
+    const salesValues = months.map(m => monthlySalesData[m] || 0);
+
+    new Chart(document.getElementById('monthlySalesChart'), {
+        type: 'line',
+        data: {
+            labels: months.map(m => {
+                const [year, month] = m.split('-');
+                return new Date(year, month - 1).toLocaleString('default', { month: 'short', year: 'numeric' });
+            }),
+            datasets: [{
+                label: 'Sales (₹)',
+                data: salesValues,
+                borderColor: '#E8A45B',
+                backgroundColor: 'rgba(232, 164, 91, 0.1)',
+                fill: true,
+                tension: 0.3,
+                pointBackgroundColor: '#E8A45B',
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+            },
+            scales: {
+                y: { beginAtZero: true }
+            }
+        }
+    });
+
+    // Booking Distribution Chart
+    const bookingDist = {{ stats.booking_distribution | tojson }};
+    const bookingLabels = Object.keys(bookingDist);
+    const bookingValues = Object.values(bookingDist);
+
+    new Chart(document.getElementById('bookingDistributionChart'), {
+        type: 'doughnut',
+        data: {
+            labels: bookingLabels.map(l => l.charAt(0).toUpperCase() + l.slice(1)),
+            datasets: [{
+                data: bookingValues,
+                backgroundColor: ['#173F35', '#E8A45B', '#4f7d69'],
+                borderWidth: 0,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'bottom' },
+            }
+        }
+    });
+});
+</script>
 {% endblock %}

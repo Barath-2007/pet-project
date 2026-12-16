@@ -68,7 +68,7 @@ def set_csrf(client):
     return "test-csrf-token"
 
 
-def register(client, email="pet.parent@example.test", password="secure-pass-123"):
+def register(client, email="pet.parent@example.test", password="SecurePass123!"):
     token = set_csrf(client)
     return client.post(
         "/register",
@@ -154,8 +154,8 @@ def test_auth_registration_duplicate_validation_hash_login_logout(client, app):
         user = get_db().execute(
             "SELECT * FROM users WHERE email = ?", ("pet.parent@example.test",)
         ).fetchone()
-        assert user["password_hash"] != "secure-pass-123"
-        assert check_password_hash(user["password_hash"], "secure-pass-123")
+        assert user["password_hash"] != "SecurePass123!"
+        assert check_password_hash(user["password_hash"], "SecurePass123!")
 
     duplicate = app.test_client()
     assert register(duplicate).status_code == 200
@@ -204,7 +204,7 @@ def test_auth_registration_duplicate_validation_hash_login_logout(client, app):
         data={
             "csrf_token": token,
             "email": "pet.parent@example.test",
-            "password": "secure-pass-123",
+            "password": "SecurePass123!",
         },
     )
     assert right.status_code == 302
@@ -233,7 +233,7 @@ def test_auth_protected_routes_and_safe_login_redirect(app):
         data={
             "csrf_token": token,
             "email": "pet.parent@example.test",
-            "password": "secure-pass-123",
+            "password": "SecurePass123!",
         },
     )
     assert response.headers["Location"].startswith("/dashboard")
@@ -741,7 +741,7 @@ def test_admin_provisioning_cli_creates_hashed_separate_account(app):
     runner = app.test_cli_runner()
     result = runner.invoke(
         args=["provision-admin"],
-        input="provisioned@example.test\nProvisioned Admin\nstrong-test-password\nstrong-test-password\n",
+        input="provisioned@example.test\nProvisioned Admin\nStrongTest123!\nStrongTest123!\n",
     )
     assert result.exit_code == 0, result.output
     with app.app_context():
@@ -752,8 +752,8 @@ def test_admin_provisioning_cli_creates_hashed_separate_account(app):
             ("provisioned@example.test",),
         ).fetchone()
         assert admin
-        assert admin["password_hash"] != "strong-test-password"
-        assert check_password_hash(admin["password_hash"], "strong-test-password")
+        assert admin["password_hash"] != "StrongTest123!"
+        assert check_password_hash(admin["password_hash"], "StrongTest123!")
         assert get_db().execute(
             "SELECT COUNT(*) FROM users WHERE email = ?",
             ("provisioned@example.test",),
@@ -1074,3 +1074,224 @@ def test_product_inventory_order_status_and_pickup_payment(app):
         assert get_db().execute(
             "SELECT stock FROM products WHERE id = ?", (product["id"],)
         ).fetchone()["stock"] == 3
+
+
+def test_health_check_endpoint(client):
+    """Test health check endpoint returns healthy status."""
+    response = client.get("/health")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["status"] == "healthy"
+    assert data["database"] == "connected"
+
+
+def test_security_headers_present(client):
+    """Test that security headers are present on responses."""
+    response = client.get("/")
+    assert response.headers.get("X-Frame-Options") == "DENY"
+    assert response.headers.get("X-Content-Type-Options") == "nosniff"
+    assert response.headers.get("X-XSS-Protection") == "1; mode=block"
+    assert response.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert "Content-Security-Policy" in response.headers
+    csp = response.headers.get("Content-Security-Policy", "")
+    assert "default-src 'self'" in csp
+    assert "script-src 'self'" in csp
+
+
+def test_password_strength_validation(client):
+    """Test password strength requirements during registration."""
+    token = set_csrf(client)
+
+    # Test missing uppercase
+    response = client.post(
+        "/register",
+        data={
+            "csrf_token": token,
+            "full_name": "Test User",
+            "email": "test1@example.test",
+            "phone": "9876543210",
+            "password": "securepass123!",
+            "confirm_password": "securepass123!",
+        },
+    )
+    assert response.status_code == 200
+    assert b"uppercase" in response.data
+
+    # Test missing lowercase
+    token = set_csrf(client)
+    response = client.post(
+        "/register",
+        data={
+            "csrf_token": token,
+            "full_name": "Test User",
+            "email": "test2@example.test",
+            "phone": "9876543210",
+            "password": "SECUREPASS123!",
+            "confirm_password": "SECUREPASS123!",
+        },
+    )
+    assert response.status_code == 200
+    assert b"lowercase" in response.data
+
+    # Test missing number
+    token = set_csrf(client)
+    response = client.post(
+        "/register",
+        data={
+            "csrf_token": token,
+            "full_name": "Test User",
+            "email": "test3@example.test",
+            "phone": "9876543210",
+            "password": "SecurePass!",
+            "confirm_password": "SecurePass!",
+        },
+    )
+    assert response.status_code == 200
+    assert b"number" in response.data
+
+    # Test missing special character
+    token = set_csrf(client)
+    response = client.post(
+        "/register",
+        data={
+            "csrf_token": token,
+            "full_name": "Test User",
+            "email": "test4@example.test",
+            "phone": "9876543210",
+            "password": "SecurePass123",
+            "confirm_password": "SecurePass123",
+        },
+    )
+    assert response.status_code == 200
+    assert b"special character" in response.data
+
+    # Test valid password
+    token = set_csrf(client)
+    response = client.post(
+        "/register",
+        data={
+            "csrf_token": token,
+            "full_name": "Test User",
+            "email": "test5@example.test",
+            "phone": "9876543210",
+            "password": "SecurePass123!",
+            "confirm_password": "SecurePass123!",
+        },
+    )
+    assert response.status_code == 302
+
+
+def test_product_search_functionality(client):
+    """Test product search with filters and pagination."""
+    # Basic search
+    response = client.get("/shop?q=dog")
+    assert response.status_code == 200
+    assert b"dog" in response.data.lower() or b"Dog" in response.data
+
+    # Category filter
+    response = client.get("/shop?category=Food")
+    assert response.status_code == 200
+
+    # Sort options
+    response = client.get("/shop?sort=price_asc")
+    assert response.status_code == 200
+    response = client.get("/shop?sort=price_desc")
+    assert response.status_code == 200
+    response = client.get("/shop?sort=name_asc")
+    assert response.status_code == 200
+
+    # Pagination
+    response = client.get("/shop?page=1")
+    assert response.status_code == 200
+
+
+def test_admin_provisioning_password_strength(app):
+    """Test admin provisioning CLI enforces password strength."""
+    runner = app.test_cli_runner()
+
+    # Test weak password (no uppercase)
+    result = runner.invoke(
+        args=["provision-admin"],
+        input="admin1@example.test\nAdmin One\nweakpass123!\nweakpass123!\n",
+    )
+    assert result.exit_code != 0
+    assert "uppercase" in result.output.lower()
+
+    # Test weak password (no number) - length >= 12 but no digit
+    result = runner.invoke(
+        args=["provision-admin"],
+        input="admin2@example.test\nAdmin Two\nWeakPassWord!\nWeakPassWord!\n",
+    )
+    assert result.exit_code != 0
+    assert "number" in result.output.lower()
+
+    # Test strong password
+    result = runner.invoke(
+        args=["provision-admin"],
+        input="admin3@example.test\nAdmin Three\nStrongPass123!\nStrongPass123!\n",
+    )
+    assert result.exit_code == 0
+    assert "Administrator provisioned" in result.output
+
+
+def test_accessibility_features(client):
+    """Test accessibility features in templates."""
+    response = client.get("/")
+    assert response.status_code == 200
+
+    # Check for skip link
+    assert b'skip-link' in response.data or b'skip to main' in response.data.lower()
+
+    # Check for proper heading structure
+    assert b'<h1' in response.data
+
+    # Check for ARIA labels on forms
+    response = client.get("/register")
+    assert response.status_code == 200
+    assert b'aria-' in response.data or b'label' in response.data.lower()
+
+
+def test_search_across_services(client):
+    """Test search functionality across clinic, grooming, boarding."""
+    # Clinic search
+    response = client.get("/clinic?q=wellness")
+    assert response.status_code == 200
+
+    # Grooming search
+    response = client.get("/grooming?q=bath")
+    assert response.status_code == 200
+
+    # Boarding search
+    response = client.get("/boarding?q=suite")
+    assert response.status_code == 200
+
+    # Pet information search
+    response = client.get("/pet-information?q=dog")
+    assert response.status_code == 200
+
+    # Care tips search
+    response = client.get("/pet-care-tips?q=food")
+    assert response.status_code == 200
+
+
+def test_csrf_protection_on_forms(client):
+    """Test CSRF protection is enforced on state-changing forms."""
+    # Test login without CSRF token
+    response = client.post(
+        "/login",
+        data={"email": "test@example.test", "password": "SecurePass123!"},
+    )
+    assert response.status_code == 403
+
+    # Test registration without CSRF token
+    response = client.post(
+        "/register",
+        data={
+            "full_name": "Test",
+            "email": "test@example.test",
+            "phone": "9876543210",
+            "password": "SecurePass123!",
+            "confirm_password": "SecurePass123!",
+        },
+    )
+    assert response.status_code == 403

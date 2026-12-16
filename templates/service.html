@@ -10,12 +10,48 @@
 {% block content %}
 <section class="page-hero"><div class="container"><span class="section-tag">{{ eyebrow }}</span><h1>{{ title }}</h1><p>{{ lead }}</p><a class="btn btn-accent" href="{{ link }}">{% if service == 'clinic' %}Book an appointment{% elif service == 'grooming' %}Schedule grooming{% else %}Reserve a stay{% endif %}</a></div></section>
 <section class="section"><div class="container">
+<form class="filter-bar" method="get">
+  <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Search {% if service == 'clinic' %}services{% elif service == 'grooming' %}packages{% else %}facilities{% endif %}"></label>
+  <label><span>Sort by</span><select name="sort">
+    {% if service == 'clinic' %}
+    <option value="name" {% if sort == 'name' %}selected{% endif %}>Name (A–Z)</option>
+    <option value="price_asc" {% if sort == 'price_asc' %}selected{% endif %}>Price (low to high)</option>
+    <option value="price_desc" {% if sort == 'price_desc' %}selected{% endif %}>Price (high to low)</option>
+    {% elif service == 'grooming' %}
+    <option value="name" {% if sort == 'name' %}selected{% endif %}>Name (A–Z)</option>
+    <option value="price_asc" {% if sort == 'price_asc' %}selected{% endif %}>Price (low to high)</option>
+    <option value="price_desc" {% if sort == 'price_desc' %}selected{% endif %}>Price (high to low)</option>
+    <option value="duration" {% if sort == 'duration' %}selected{% endif %}>Duration (short to long)</option>
+    {% else %}
+    <option value="name" {% if sort == 'name' %}selected{% endif %}>Name (A–Z)</option>
+    <option value="price_asc" {% if sort == 'price_asc' %}selected{% endif %}>Rate (low to high)</option>
+    <option value="price_desc" {% if sort == 'price_desc' %}selected{% endif %}>Rate (high to low)</option>
+    <option value="capacity" {% if sort == 'capacity' %}selected{% endif %}>Capacity (high to low)</option>
+    {% endif %}
+  </select></label>
+  <button class="btn btn-primary" type="submit">Apply</button>
+</form>
 {% if service == "clinic" %}
 <div class="cards-grid three-cols">{% for item in services %}<article class="info-card"><h3>{{ item.name }}</h3><p>{{ item.description }}</p><strong>Consultation fee: ₹{{ "%.2f"|format(item.consultation_fee) }}</strong></article>{% else %}<div class="empty-state"><h3>Clinic services are being configured</h3><p>Please check back soon.</p></div>{% endfor %}</div>
 {% elif service == "grooming" %}
 <div class="cards-grid three-cols">{% for item in services %}<article class="info-card"><h3>{{ item.name }}</h3><p>{{ item.description }}</p><strong>₹{{ "%.2f"|format(item.price) }} · {{ item.duration_minutes }} min</strong></article>{% else %}<div class="empty-state"><h3>Grooming packages are being configured</h3><p>Please check back soon.</p></div>{% endfor %}</div>
 {% else %}
 <div class="cards-grid three-cols">{% for item in facilities %}<article class="info-card"><h3>{{ item.name }}</h3><p>{{ item.accommodation_type }}</p><p>{{ item.description }}</p><strong>₹{{ "%.2f"|format(item.daily_rate) }} / night · {{ item.capacity }} spaces</strong></article>{% else %}<div class="empty-state"><h3>Boarding facilities are being configured</h3><p>Please check back soon.</p></div>{% endfor %}</div>
+{% endif %}
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="{% if service == 'clinic' %}Clinic services{% elif service == 'grooming' %}Grooming packages{% else %}Boarding facilities{% endif %} pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('main.' + service, q=query, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} items)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('main.' + service, q=query, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
 {% endif %}
 </div></section>
 {% endblock %}

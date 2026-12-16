@@ -44,6 +44,15 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"  # Helps protect against CSRF
     PERMANENT_SESSION_LIFETIME = timedelta(days=7)
 
+    # Email configuration (all optional - app works without SMTP)
+    MAIL_SERVER = os.environ.get("MAIL_SERVER")
+    MAIL_PORT = int(os.environ.get("MAIL_PORT", 587))
+    MAIL_USE_TLS = os.environ.get("MAIL_USE_TLS", "true").lower() == "true"
+    MAIL_USERNAME = os.environ.get("MAIL_USERNAME")
+    MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD")
+    MAIL_DEFAULT_SENDER = os.environ.get("MAIL_DEFAULT_SENDER", "noreply@pethub.local")
+    MAIL_SUPPRESS_SEND = os.environ.get("MAIL_SUPPRESS_SEND", "false").lower() == "true"
+
 class DevelopmentConfig(Config):
     """Settings used during local development and testing."""
 

@@ -2,6 +2,31 @@
 {% block title %}Clinic services | PET HUB Admin{% endblock %}
 {% block admin_content %}
 <div class="admin-page-heading"><div><span class="section-tag">Clinic</span><h1>Clinic services &amp; fees</h1></div></div>
+<form class="filter-bar" method="get" style="grid-template-columns: 1fr 120px 140px auto;">
+    <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Service name, description"></label>
+    <label><span>Status</span><select name="active"><option value="">All</option><option value="1" {% if active_filter == '1' %}selected{% endif %}>Active</option><option value="0" {% if active_filter == '0' %}selected{% endif %}>Inactive</option></select></label>
+    <label><span>Sort</span><select name="sort">
+        <option value="name" {% if sort == 'name' %}selected{% endif %}>Name (A–Z)</option>
+        <option value="price_asc" {% if sort == 'price_asc' %}selected{% endif %}>Price (low–high)</option>
+        <option value="price_desc" {% if sort == 'price_desc' %}selected{% endif %}>Price (high–low)</option>
+    </select></label>
+    <button class="btn btn-primary" type="submit">Apply</button>
+</form>
 <section class="admin-panel"><h2>Add a clinic service</h2><form class="admin-form-grid" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="action" value="save"><label>Name<input name="name" required></label><label>Consultation fee<input name="consultation_fee" type="number" min="0" step="0.01" required></label><label>Description<input name="description"></label><button class="btn btn-primary">Add service</button></form></section>
 <section class="admin-panel"><h2>Configured services</h2>{% for item in services %}<form class="admin-form-grid admin-record" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="action" value="save"><input type="hidden" name="service_id" value="{{ item.id }}"><label>Name<input name="name" value="{{ item.name }}" required></label><label>Fee<input name="consultation_fee" type="number" min="0" step="0.01" value="{{ item.consultation_fee }}" required></label><label>Description<input name="description" value="{{ item.description }}"></label><span class="status-pill">{{ "Active" if item.is_active else "Inactive" }}</span><button class="btn btn-outline btn-sm">Save</button></form><form class="admin-action-form" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="action" value="toggle"><input type="hidden" name="service_id" value="{{ item.id }}"><button class="text-button">{{ "Deactivate" if item.is_active else "Activate" }}</button></form>{% else %}<p class="muted">No services configured.</p>{% endfor %}</section>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Clinic service pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('admin.clinic_services', q=query, active=active_filter, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} services)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('admin.clinic_services', q=query, active=active_filter, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endblock %}

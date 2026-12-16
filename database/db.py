@@ -193,9 +193,9 @@ def init_db(db_path):
                 name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 description TEXT,
-                price REAL NOT NULL,
+                price REAL NOT NULL CHECK (price >= 0),
                 image_url TEXT,
-                stock INTEGER NOT NULL DEFAULT 0,
+                stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
                 is_featured INTEGER NOT NULL DEFAULT 0,
                 is_active INTEGER NOT NULL DEFAULT 1
             );
@@ -204,7 +204,7 @@ def init_db(db_path):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
                 product_id INTEGER NOT NULL,
-                quantity INTEGER NOT NULL DEFAULT 1,
+                quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
                 FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
                 UNIQUE(user_id, product_id)
@@ -227,8 +227,8 @@ def init_db(db_path):
                 order_id INTEGER NOT NULL,
                 product_id INTEGER,
                 product_name TEXT NOT NULL,
-                quantity INTEGER NOT NULL,
-                unit_price REAL NOT NULL,
+                quantity INTEGER NOT NULL CHECK (quantity > 0),
+                unit_price REAL NOT NULL CHECK (unit_price >= 0),
                 FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
                 FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
             );
@@ -241,6 +241,19 @@ def init_db(db_path):
                 subject TEXT,
                 message TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS business_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                business_name TEXT NOT NULL DEFAULT 'PET HUB',
+                business_address TEXT,
+                contact_phone TEXT,
+                business_email TEXT,
+                working_days TEXT NOT NULL DEFAULT 'Monday-Friday',
+                opening_hours TEXT NOT NULL DEFAULT '09:00',
+                closing_hours TEXT NOT NULL DEFAULT '18:00',
+                business_description TEXT,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             """
         )
@@ -296,6 +309,14 @@ def init_db(db_path):
             CREATE INDEX IF NOT EXISTS idx_boarding_reservation_dates
                 ON boarding_reservations(facility_id, check_in, check_out, status);
             CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
+            CREATE INDEX IF NOT EXISTS idx_orders_user_status ON orders(user_id, status);
+            CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);
+            CREATE INDEX IF NOT EXISTS idx_cart_items_user ON cart_items(user_id);
+            CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+            CREATE INDEX IF NOT EXISTS idx_pets_user ON pets(user_id);
+            CREATE INDEX IF NOT EXISTS idx_appointments_user ON appointments(user_id);
+            CREATE INDEX IF NOT EXISTS idx_grooming_bookings_user ON grooming_bookings(user_id);
+            CREATE INDEX IF NOT EXISTS idx_boarding_reservations_user ON boarding_reservations(user_id);
             """
         )
 
@@ -385,6 +406,14 @@ def init_db(db_path):
             WHERE category_id IS NULL
             """
         )
+
+        if conn.execute("SELECT COUNT(*) FROM business_settings").fetchone()[0] == 0:
+            conn.execute(
+                """
+                INSERT INTO business_settings (id, business_name, business_address, contact_phone, business_email, working_days, opening_hours, closing_hours, business_description)
+                VALUES (1, 'PET HUB', '', '', '', 'Monday-Friday', '09:00', '18:00', '')
+                """
+            )
         conn.commit()
     finally:
         conn.close()

@@ -1,7 +1,9 @@
 """Main entry point for the PET HUB Flask web application."""
 
+import logging
 import os
-from flask import Flask
+import sys
+from flask import Flask, request
 from config import config_by_name
 from database import db
 from routes import register_routes
@@ -43,11 +45,57 @@ def create_app(config_name=None, test_config=None):
             "SECRET_KEY environment variable must be set in production mode."
         )
 
+    # Configure logging
+    log_level = logging.DEBUG if config_name == "development" else logging.INFO
+    logging.basicConfig(
+        level=log_level,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(sys.stdout),
+        ],
+    )
+    app.logger.setLevel(log_level)
+
     # Initialize SQLite database foundation and request teardown
     db.init_app(app)
 
     # Register route blueprints
     register_routes(app)
+
+    # Security headers middleware
+    @app.after_request
+    def add_security_headers(response):
+        """Add security headers to all responses."""
+        # Prevent clickjacking
+        response.headers["X-Frame-Options"] = "DENY"
+        # Prevent MIME type sniffing
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        # Enable XSS protection (legacy but still useful)
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        # Referrer policy
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        # Permissions policy
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+
+        # HSTS only in production with HTTPS
+        if config_name == "production":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+        # Content Security Policy
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data: https:; "
+            "connect-src 'self'; "
+            "frame-ancestors 'none'; "
+            "form-action 'self'; "
+            "base-uri 'self';"
+        )
+        response.headers["Content-Security-Policy"] = csp
+
+        return response
 
     return app
 

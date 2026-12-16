@@ -2,7 +2,34 @@
 {% block title %}Orders | PET HUB Admin{% endblock %}
 {% block admin_content %}
 <div class="admin-page-heading"><div><span class="section-tag">Pet shop</span><h1>Orders</h1><p>COD and shop/clinic pickup only; no online payment is collected.</p></div></div>
+<form class="filter-bar" method="get" style="grid-template-columns: 1fr 180px 160px auto;">
+    <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Customer name, email, order ID"></label>
+    <label><span>Status</span><select name="status"><option value="">All</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+    <label><span>Sort</span><select name="sort">
+        <option value="newest" {% if sort == 'newest' %}selected{% endif %}>Newest first</option>
+        <option value="oldest" {% if sort == 'oldest' %}selected{% endif %}>Oldest first</option>
+        <option value="total_asc" {% if sort == 'total_asc' %}selected{% endif %}>Total (low–high)</option>
+        <option value="total_desc" {% if sort == 'total_desc' %}selected{% endif %}>Total (high–low)</option>
+        <option value="status" {% if sort == 'status' %}selected{% endif %}>Status</option>
+    </select></label>
+    <button class="btn btn-primary" type="submit">Apply</button>
+</form>
 <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Order</th><th>Customer</th><th>Total / payment</th><th>Delivery / pickup</th><th>Status</th></tr></thead><tbody>
 {% for item in orders %}<tr><td>#{{ item.id }}<small>{{ item.created_at }}</small></td><td>{{ item.customer_name }}<small>{{ item.customer_email }}</small></td><td>₹{{ "%.2f"|format(item.total) }}<small>{{ item.payment_method }}</small></td><td>{{ item.delivery_address }}</td><td><form class="admin-status-form" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="order_id" value="{{ item.id }}"><select name="status">{% for status in statuses %}<option {% if item.status == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select><button class="btn btn-primary btn-sm">Update</button></form></td></tr>{% else %}<tr><td colspan="5">No orders.</td></tr>{% endfor %}
 </tbody></table></div>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Order pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('admin.orders', q=query, status=status_filter, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} orders)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('admin.orders', q=query, status=status_filter, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endblock %}

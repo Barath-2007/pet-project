@@ -16,17 +16,20 @@
     {% block extra_css %}{% endblock %}
 </head>
 <body>
+    <!-- Skip to main content link for keyboard users -->
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+
     {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
-        <div class="flash-stack" aria-live="polite">
+        <div class="flash-stack" aria-live="polite" role="region" aria-label="Notifications">
             {% for category, message in messages %}
-            <div class="flash-message flash-{{ category }}">{{ message }}</div>
+            <div class="flash-message flash-{{ category }}" role="alert">{{ message }}</div>
             {% endfor %}
         </div>
         {% endif %}
     {% endwith %}
     <!-- Top Navigation Bar -->
-    <header class="site-header" id="site-header">
+    <header class="site-header" id="site-header" role="banner">
         <div class="container nav-wrapper">
             <a href="{{ url_for('main.home') }}" class="brand-logo" aria-label="PET HUB Home">
                 <span class="brand-icon" aria-hidden="true">
@@ -50,13 +53,13 @@
                 aria-expanded="false"
                 aria-controls="main-nav"
             >
-                <span class="bar"></span>
-                <span class="bar"></span>
-                <span class="bar"></span>
+                <span class="bar" aria-hidden="true"></span>
+                <span class="bar" aria-hidden="true"></span>
+                <span class="bar" aria-hidden="true"></span>
             </button>
 
             <nav class="main-nav" id="main-nav" aria-label="Primary Navigation">
-                <ul class="nav-list">
+                <ul class="nav-list" role="list">
                     <li><a href="{{ url_for('main.home') }}" class="nav-link">Home</a></li>
                     <li><a href="{{ url_for('main.about') }}" class="nav-link">About</a></li>
                     <li><a href="{{ url_for('main.pet_information') }}" class="nav-link">Pet Information</a></li>
@@ -75,15 +78,15 @@
     </header>
 
     <!-- Main Page Content -->
-    <main>
+    <main id="main-content" role="main">
         {% block content %}{% endblock %}
     </main>
 
     <!-- Professional Footer -->
-    <footer class="site-footer" id="contact">
+    <footer class="site-footer" id="contact" role="contentinfo">
         <div class="container footer-grid">
             <div class="footer-brand">
-                <a href="{{ url_for('main.home') }}" class="brand-logo brand-logo-light">
+                <a href="{{ url_for('main.home') }}" class="brand-logo brand-logo-light" aria-label="PET HUB Home">
                     <span class="brand-icon" aria-hidden="true">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
                             <path d="M12 13.5C9.5 13.5 7 15.6 7 18.2C7 19.8 8.2 21 9.8 21C10.7 21 11.4 20.6 12 20.6C12.6 20.6 13.3 21 14.2 21C15.8 21 17 19.8 17 18.2C17 15.6 14.5 13.5 12 13.5Z"/>
@@ -93,16 +96,16 @@
                             <circle cx="17.5" cy="10.5" r="2.1"/>
                         </svg>
                     </span>
-                    <span class="brand-text">PET <span>HUB</span></span>
+                    <span class="brand-text">{{ business_settings.business_name if business_settings else 'PET HUB' }}</span>
                 </a>
                 <p class="footer-description">
-                    Your trusted all-in-one destination for veterinary clinic care, gentle grooming, safe boarding suites, and quality pet nutrition.
+                    {{ business_settings.business_description if business_settings and business_settings.business_description else 'Your trusted all-in-one destination for veterinary clinic care, gentle grooming, safe boarding suites, and quality pet nutrition.' }}
                 </p>
             </div>
 
             <div class="footer-col">
                 <h3>Quick Navigation</h3>
-                <ul class="footer-links">
+                <ul class="footer-links" role="list">
                     <li><a href="{{ url_for('main.home') }}">Home</a></li>
                     <li><a href="{{ url_for('main.about') }}">About Us</a></li>
                     <li><a href="{{ url_for('main.pet_information') }}">Pet Information</a></li>
@@ -113,7 +116,7 @@
 
             <div class="footer-col">
                 <h3>Core Departments</h3>
-                <ul class="footer-links">
+                <ul class="footer-links" role="list">
                     <li><a href="{{ url_for('main.clinic') }}">Pet Clinic &amp; Wellness</a></li>
                     <li><a href="{{ url_for('main.grooming') }}">Pet Grooming Studio</a></li>
                     <li><a href="{{ url_for('main.boarding') }}">Pet Boarding Suites</a></li>
@@ -123,16 +126,30 @@
 
             <div class="footer-col">
                 <h3>Visit &amp; Contact</h3>
-                <ul class="footer-contact">
+                <ul class="footer-contact" role="list">
+                    {% if business_settings and business_settings.business_address %}
+                    <li>{{ business_settings.business_address }}</li>
+                    {% endif %}
+                    {% if business_settings and business_settings.contact_phone %}
+                    <li>Phone: {{ business_settings.contact_phone }}</li>
+                    {% endif %}
+                    {% if business_settings and business_settings.business_email %}
+                    <li>Email: {{ business_settings.business_email }}</li>
+                    {% endif %}
+                    {% if business_settings and (business_settings.working_days or business_settings.opening_hours or business_settings.closing_hours) %}
+                    <li>Hours: {{ business_settings.working_days or '' }} {% if business_settings.opening_hours and business_settings.closing_hours %}{{ business_settings.opening_hours }} - {{ business_settings.closing_hours }}{% endif %}</li>
+                    {% endif %}
+                    {% if not business_settings or not (business_settings.business_address or business_settings.contact_phone or business_settings.business_email) %}
                     <li>Business hours and contact details will be published when configured.</li>
                     <li>Use the contact form to submit a message.</li>
+                    {% endif %}
                 </ul>
             </div>
         </div>
 
         <div class="footer-bottom">
             <div class="container footer-bottom-inner">
-                <p>&copy; <span id="current-year">2026</span> PET HUB. All rights reserved.</p>
+                <p>&copy; <span id="current-year">2026</span> {{ business_settings.business_name if business_settings else 'PET HUB' }}. All rights reserved.</p>
                 <p class="footer-note">Complete care, under one roof</p>
             </div>
         </div>

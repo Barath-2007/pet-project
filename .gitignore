@@ -20,6 +20,9 @@ instance/*.db
 .env.*
 !.env.example
 
+# User uploads
+static/uploads/
+
 # IDE & OS files
 .vscode/
 .idea/

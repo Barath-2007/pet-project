@@ -1,6 +1,7 @@
 """Administrator authentication and management routes."""
 
 import math
+import os
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 import click
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 from database.business import (
     available_doctor_slots,
@@ -30,6 +32,45 @@ ORDER_STATUSES = {
     "Pending confirmation", "Processing", "Ready for pickup", "Shipped",
     "Completed", "Cancelled",
 }
+
+# Image upload configuration
+ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5 MB
+UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "uploads", "products")
+
+def allowed_image_file(filename):
+    """Check if the file extension is allowed."""
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_IMAGE_EXTENSIONS
+
+def ensure_upload_folder():
+    """Ensure the upload folder exists."""
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+def save_uploaded_image(file):
+    """
+    Save an uploaded image file with a secure filename.
+    Returns the relative URL path or None if invalid.
+    """
+    if not file or not file.filename:
+        return None
+    if not allowed_image_file(file.filename):
+        return None
+    # Check file size
+    file.seek(0, 2)  # Seek to end
+    size = file.tell()
+    file.seek(0)  # Seek back to start
+    if size > MAX_IMAGE_SIZE:
+        return None
+    ensure_upload_folder()
+    # Generate secure filename with timestamp to avoid collisions
+    filename = secure_filename(file.filename)
+    name, ext = os.path.splitext(filename)
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    secure_name = f"{name}_{timestamp}{ext}"
+    filepath = os.path.join(UPLOAD_FOLDER, secure_name)
+    file.save(filepath)
+    # Return relative URL path
+    return f"/static/uploads/products/{secure_name}"
 
 
 def admin_csrf_token():
@@ -172,6 +213,66 @@ def dashboard():
             "SELECT COUNT(*) FROM products WHERE is_active = 1 AND stock <= low_stock_threshold"
         ).fetchone()[0],
     }
+
+    # Total completed order value
+    completed_value = db.execute(
+        "SELECT COALESCE(SUM(total), 0) FROM orders WHERE status = 'Completed'"
+    ).fetchone()[0]
+    stats["completed_value"] = completed_value
+
+    # Pending orders count
+    pending_orders = db.execute(
+        "SELECT COUNT(*) FROM orders WHERE status IN ('Pending confirmation', 'Processing', 'Ready for pickup')"
+    ).fetchone()[0]
+    stats["pending_orders"] = pending_orders
+
+    # Monthly orders (last 12 months)
+    monthly_orders = db.execute(
+        """
+        SELECT strftime('%Y-%m', created_at) as month, COUNT(*) as count
+        FROM orders
+        WHERE created_at >= date('now', '-11 months')
+        GROUP BY month
+        ORDER BY month
+        """
+    ).fetchall()
+    stats["monthly_orders"] = {row["month"]: row["count"] for row in monthly_orders}
+
+    # Monthly sales (last 12 months)
+    monthly_sales = db.execute(
+        """
+        SELECT strftime('%Y-%m', created_at) as month, COALESCE(SUM(total), 0) as total
+        FROM orders
+        WHERE created_at >= date('now', '-11 months')
+        GROUP BY month
+        ORDER BY month
+        """
+    ).fetchall()
+    stats["monthly_sales"] = {row["month"]: row["total"] for row in monthly_sales}
+
+    # Booking distribution
+    booking_dist = {
+        "appointments": stats["appointments"],
+        "grooming": stats["grooming"],
+        "boarding": stats["boarding"],
+    }
+    stats["booking_distribution"] = booking_dist
+
+    # Popular products (top 5 by order quantity)
+    popular_products = db.execute(
+        """
+        SELECT p.name, COALESCE(SUM(oi.quantity), 0) as total_sold
+        FROM order_items oi
+        JOIN products p ON p.id = oi.product_id
+        JOIN orders o ON o.id = oi.order_id
+        WHERE o.status != 'Cancelled'
+        GROUP BY p.id, p.name
+        ORDER BY total_sold DESC
+        LIMIT 5
+        """
+    ).fetchall()
+    stats["popular_products"] = [{"name": row["name"], "total_sold": row["total_sold"]} for row in popular_products]
+
     return render_template("admin/dashboard.html", stats=stats)
 
 
@@ -179,15 +280,34 @@ def dashboard():
 @admin_required
 def customers():
     query = request.args.get("q", "").strip()
-    sql = "SELECT id, full_name, email, phone, created_at FROM users"
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 25
+    base_sql = "FROM users WHERE 1=1"
     params = []
     if query:
-        sql += " WHERE full_name LIKE ? OR email LIKE ? OR phone LIKE ?"
+        base_sql += " AND (full_name LIKE ? OR email LIKE ? OR phone LIKE ?)"
         pattern = f"%{query}%"
         params.extend([pattern, pattern, pattern])
-    sql += " ORDER BY full_name LIMIT 250"
-    rows = get_db().execute(sql, params).fetchall()
-    return render_template("admin/customers.html", customers=rows, query=query)
+    order_clauses = {
+        "name": "full_name ASC",
+        "email": "email ASC",
+        "newest": "created_at DESC",
+        "oldest": "created_at ASC",
+    }
+    db = get_db()
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT id, full_name, email, phone, created_at " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    rows = db.execute(sql, params).fetchall()
+    return render_template("admin/customers.html", customers=rows, query=query, sort=sort, page=page, total_pages=total_pages, total=total)
 
 
 @admin_bp.route("/customers/<int:user_id>", methods=["GET", "POST"])
@@ -337,7 +457,41 @@ def doctors():
             flash("That doctor email or availability already exists.", "error")
         return redirect(url_for("admin.doctors"))
 
-    doctors_list = db.execute("SELECT * FROM doctors ORDER BY full_name").fetchall()
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = "FROM doctors WHERE 1=1"
+    params = []
+    if query:
+        base_sql += " AND (full_name LIKE ? OR email LIKE ? OR specialty LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern])
+    if active_filter:
+        base_sql += " AND is_active = ?"
+        params.append(int(active_filter))
+
+    order_clauses = {
+        "name": "full_name ASC",
+        "specialty": "specialty ASC, full_name ASC",
+        "newest": "created_at DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    doctors_list = db.execute(sql, params).fetchall()
+
     availability = db.execute(
         """
         SELECT a.*, d.full_name AS doctor_name FROM doctor_availability a
@@ -348,6 +502,12 @@ def doctors():
     return render_template(
         "admin/doctors.html", doctors=doctors_list, availability=availability,
         weekdays=weekdays,
+        query=query,
+        active_filter=active_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
     )
 
 
@@ -393,8 +553,52 @@ def clinic_services():
         else:
             flash("Invalid clinic service action.", "error")
         return redirect(url_for("admin.clinic_services"))
-    services = db.execute("SELECT * FROM clinic_services ORDER BY name").fetchall()
-    return render_template("admin/clinic_services.html", services=services)
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = "FROM clinic_services WHERE 1=1"
+    params = []
+    if query:
+        base_sql += " AND (name LIKE ? OR description LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern])
+    if active_filter:
+        base_sql += " AND is_active = ?"
+        params.append(int(active_filter))
+
+    order_clauses = {
+        "name": "name ASC",
+        "price_asc": "consultation_fee ASC",
+        "price_desc": "consultation_fee DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    services = db.execute(sql, params).fetchall()
+
+    return render_template(
+        "admin/clinic_services.html",
+        services=services,
+        query=query,
+        active_filter=active_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
+    )
 
 
 @admin_bp.route("/appointments", methods=["GET", "POST"])
@@ -437,23 +641,68 @@ def appointments():
             db.commit()
             flash("Appointment updated.", "success")
         return redirect(url_for("admin.appointments"))
-    rows = db.execute(
-        """
-        SELECT a.*, u.full_name AS customer_name, p.name AS pet_name,
-               d.full_name AS doctor_name
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    doctor_filter = request.args.get("doctor_id", "").strip()
+    sort = request.args.get("sort", "date_desc")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = """
         FROM appointments a
         JOIN users u ON u.id = a.user_id
         LEFT JOIN pets p ON p.id = a.pet_id
         LEFT JOIN doctors d ON d.id = a.doctor_id
-        ORDER BY a.appointment_date DESC, a.appointment_time
-        """
-    ).fetchall()
+        WHERE 1=1
+    """
+    params = []
+    if query:
+        base_sql += " AND (u.full_name LIKE ? OR u.email LIKE ? OR a.id LIKE ? OR p.name LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern, pattern])
+    if status_filter:
+        base_sql += " AND a.status = ?"
+        params.append(status_filter)
+    if doctor_filter:
+        base_sql += " AND a.doctor_id = ?"
+        params.append(doctor_filter)
+
+    order_clauses = {
+        "date_desc": "a.appointment_date DESC, a.appointment_time DESC",
+        "date_asc": "a.appointment_date ASC, a.appointment_time ASC",
+        "name": "u.full_name ASC",
+        "status": "a.status ASC, a.appointment_date DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT a.*, u.full_name AS customer_name, p.name AS pet_name, d.full_name AS doctor_name " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["date_desc"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    rows = db.execute(sql, params).fetchall()
+
     doctors_list = db.execute(
         "SELECT id, full_name FROM doctors WHERE is_active = 1 ORDER BY full_name"
     ).fetchall()
     return render_template(
-        "admin/appointments.html", appointments=rows, doctors=doctors_list,
+        "admin/appointments.html",
+        appointments=rows,
+        doctors=doctors_list,
         statuses=sorted(BOOKING_STATUSES),
+        query=query,
+        status_filter=status_filter,
+        doctor_filter=doctor_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
     )
 
 
@@ -500,8 +749,53 @@ def grooming_services():
         else:
             flash("Invalid grooming service action.", "error")
         return redirect(url_for("admin.grooming_services"))
-    services = db.execute("SELECT * FROM grooming_services ORDER BY name").fetchall()
-    return render_template("admin/grooming_services.html", services=services)
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = "FROM grooming_services WHERE 1=1"
+    params = []
+    if query:
+        base_sql += " AND (name LIKE ? OR description LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern])
+    if active_filter:
+        base_sql += " AND is_active = ?"
+        params.append(int(active_filter))
+
+    order_clauses = {
+        "name": "name ASC",
+        "price_asc": "price ASC",
+        "price_desc": "price DESC",
+        "duration": "duration_minutes ASC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    services = db.execute(sql, params).fetchall()
+
+    return render_template(
+        "admin/grooming_services.html",
+        services=services,
+        query=query,
+        active_filter=active_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
+    )
 
 
 @admin_bp.route("/grooming-bookings", methods=["GET", "POST"])
@@ -523,17 +817,57 @@ def grooming_bookings():
             db.commit()
             flash("Grooming booking updated.", "success")
         return redirect(url_for("admin.grooming_bookings"))
-    rows = db.execute(
-        """
-        SELECT g.*, u.full_name AS customer_name, p.name AS pet_name
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    sort = request.args.get("sort", "date_desc")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = """
         FROM grooming_bookings g JOIN users u ON u.id = g.user_id
         LEFT JOIN pets p ON p.id = g.pet_id
-        ORDER BY g.booking_date DESC, g.booking_time
-        """
-    ).fetchall()
+        WHERE 1=1
+    """
+    params = []
+    if query:
+        base_sql += " AND (u.full_name LIKE ? OR u.email LIKE ? OR g.id LIKE ? OR p.name LIKE ? OR g.package LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern, pattern, pattern])
+    if status_filter:
+        base_sql += " AND g.status = ?"
+        params.append(status_filter)
+
+    order_clauses = {
+        "date_desc": "g.booking_date DESC, g.booking_time DESC",
+        "date_asc": "g.booking_date ASC, g.booking_time ASC",
+        "name": "u.full_name ASC",
+        "status": "g.status ASC, g.booking_date DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT g.*, u.full_name AS customer_name, p.name AS pet_name " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["date_desc"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    rows = db.execute(sql, params).fetchall()
+
     return render_template(
-        "admin/grooming_bookings.html", bookings=rows,
+        "admin/grooming_bookings.html",
+        bookings=rows,
         statuses=sorted(BOOKING_STATUSES),
+        query=query,
+        status_filter=status_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
     )
 
 
@@ -595,8 +929,53 @@ def boarding_facilities():
         else:
             flash("Invalid facility action.", "error")
         return redirect(url_for("admin.boarding_facilities"))
-    facilities = db.execute("SELECT * FROM boarding_facilities ORDER BY name").fetchall()
-    return render_template("admin/boarding_facilities.html", facilities=facilities)
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = "FROM boarding_facilities WHERE 1=1"
+    params = []
+    if query:
+        base_sql += " AND (name LIKE ? OR accommodation_type LIKE ? OR description LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern])
+    if active_filter:
+        base_sql += " AND is_active = ?"
+        params.append(int(active_filter))
+
+    order_clauses = {
+        "name": "name ASC",
+        "price_asc": "daily_rate ASC",
+        "price_desc": "daily_rate DESC",
+        "capacity": "capacity DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    facilities = db.execute(sql, params).fetchall()
+
+    return render_template(
+        "admin/boarding_facilities.html",
+        facilities=facilities,
+        query=query,
+        active_filter=active_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
+    )
 
 
 def _capacity_fits_existing(db, facility_id, capacity):
@@ -693,22 +1072,67 @@ def boarding_bookings():
             db.commit()
             flash("Boarding reservation updated.", "success")
         return redirect(url_for("admin.boarding_bookings"))
-    rows = db.execute(
-        """
-        SELECT b.*, u.full_name AS customer_name, p.name AS pet_name,
-               f.name AS facility_name
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    facility_filter = request.args.get("facility_id", "").strip()
+    sort = request.args.get("sort", "date_desc")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = """
         FROM boarding_reservations b JOIN users u ON u.id = b.user_id
         LEFT JOIN pets p ON p.id = b.pet_id
         LEFT JOIN boarding_facilities f ON f.id = b.facility_id
-        ORDER BY b.check_in DESC
-        """
-    ).fetchall()
+        WHERE 1=1
+    """
+    params = []
+    if query:
+        base_sql += " AND (u.full_name LIKE ? OR u.email LIKE ? OR b.id LIKE ? OR p.name LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern, pattern])
+    if status_filter:
+        base_sql += " AND b.status = ?"
+        params.append(status_filter)
+    if facility_filter:
+        base_sql += " AND b.facility_id = ?"
+        params.append(facility_filter)
+
+    order_clauses = {
+        "date_desc": "b.check_in DESC",
+        "date_asc": "b.check_in ASC",
+        "name": "u.full_name ASC",
+        "status": "b.status ASC, b.check_in DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT b.*, u.full_name AS customer_name, p.name AS pet_name, f.name AS facility_name " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["date_desc"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    rows = db.execute(sql, params).fetchall()
+
     facilities = db.execute(
         "SELECT id, name FROM boarding_facilities WHERE is_active = 1 ORDER BY name"
     ).fetchall()
     return render_template(
-        "admin/boarding_bookings.html", bookings=rows, facilities=facilities,
+        "admin/boarding_bookings.html",
+        bookings=rows,
+        facilities=facilities,
         statuses=sorted(BOARDING_STATUSES),
+        query=query,
+        status_filter=status_filter,
+        facility_filter=facility_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
     )
 
 
@@ -755,14 +1179,55 @@ def categories():
         else:
             flash("Invalid category action.", "error")
         return redirect(url_for("admin.categories"))
-    rows = db.execute(
-        """
-        SELECT c.*, COUNT(p.id) AS product_count FROM product_categories c
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = """
+        FROM product_categories c
         LEFT JOIN products p ON p.category_id = c.id
-        GROUP BY c.id ORDER BY c.name
-        """
-    ).fetchall()
-    return render_template("admin/categories.html", categories=rows)
+        WHERE 1=1
+    """
+    params = []
+    if query:
+        base_sql += " AND c.name LIKE ?"
+        params.append(f"%{query}%")
+    if active_filter:
+        base_sql += " AND c.is_active = ?"
+        params.append(int(active_filter))
+
+    order_clauses = {
+        "name": "c.name ASC",
+        "count": "product_count DESC",
+        "newest": "c.id DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT c.*, COUNT(p.id) AS product_count " + base_sql + " GROUP BY c.id ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    rows = db.execute(sql, params).fetchall()
+
+    return render_template(
+        "admin/categories.html",
+        categories=rows,
+        query=query,
+        active_filter=active_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
+    )
 
 
 @admin_bp.route("/products", methods=["GET", "POST"])
@@ -788,12 +1253,19 @@ def products():
             price = _money(request.form.get("price"))
             stock = _integer(request.form.get("stock"), 0, 1_000_000)
             threshold = _integer(request.form.get("low_stock_threshold"), 0, 1_000_000)
-            image_url = _image_reference(request.form.get("image_url"))
             featured = int(request.form.get("is_featured") == "1")
             category = db.execute(
                 "SELECT name FROM product_categories WHERE id = ? AND is_active = 1",
                 (category_id,),
             ).fetchone()
+
+            # Handle image upload
+            uploaded_image = save_uploaded_image(request.files.get("image_upload"))
+            if uploaded_image:
+                image_url = uploaded_image
+            else:
+                image_url = _image_reference(request.form.get("image_url"))
+
             if (
                 not name or len(name) > 150 or not category or price is None
                 or stock is None or threshold is None or image_url is None
@@ -831,18 +1303,72 @@ def products():
         else:
             flash("Invalid product action.", "error")
         return redirect(url_for("admin.products"))
-    products_list = db.execute(
-        """
-        SELECT p.*, c.name AS category_name FROM products p
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    category_id = request.args.get("category_id", "").strip()
+    stock_filter = request.args.get("stock_filter", "").strip()  # all, low, out
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = """
+        FROM products p
         LEFT JOIN product_categories c ON c.id = p.category_id
-        ORDER BY p.name
-        """
-    ).fetchall()
+        WHERE 1=1
+    """
+    params = []
+    if query:
+        base_sql += " AND (p.name LIKE ? OR p.description LIKE ? OR p.category LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern])
+    if category_id:
+        base_sql += " AND p.category_id = ?"
+        params.append(category_id)
+    if stock_filter == "low":
+        base_sql += " AND p.is_active = 1 AND p.stock > 0 AND p.stock <= p.low_stock_threshold"
+    elif stock_filter == "out":
+        base_sql += " AND p.stock = 0"
+    elif stock_filter == "in_stock":
+        base_sql += " AND p.stock > 0"
+
+    order_clauses = {
+        "name": "p.name ASC",
+        "category": "c.name ASC, p.name ASC",
+        "price_asc": "p.price ASC",
+        "price_desc": "p.price DESC",
+        "stock_asc": "p.stock ASC",
+        "stock_desc": "p.stock DESC",
+        "newest": "p.id DESC",
+        "featured": "p.is_featured DESC, p.name ASC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT p.*, c.name AS category_name " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    products_list = db.execute(sql, params).fetchall()
+
     categories_list = db.execute(
         "SELECT id, name FROM product_categories WHERE is_active = 1 ORDER BY name"
     ).fetchall()
     return render_template(
-        "admin/products.html", products=products_list, categories=categories_list
+        "admin/products.html",
+        products=products_list,
+        categories=categories_list,
+        query=query,
+        category_id=category_id,
+        stock_filter=stock_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
     )
 
 
@@ -899,17 +1425,125 @@ def orders():
             )
             db.commit()
             flash("Order status updated.", "success")
+            # Send order status update email (non-blocking)
+            try:
+                from services.email import send_order_status_update
+                user = db.execute("SELECT full_name, email FROM users WHERE id = ?", (order["user_id"],)).fetchone()
+                if user:
+                    send_order_status_update(user["email"], user["full_name"], order_id, order["status"], status)
+            except Exception:
+                pass
         return redirect(url_for("admin.orders"))
-    rows = db.execute(
-        """
-        SELECT o.*, u.full_name AS customer_name, u.email AS customer_email
+
+    # GET: search, filter, sort, pagination
+    query = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    sort = request.args.get("sort", "newest")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 20
+
+    base_sql = """
         FROM orders o JOIN users u ON u.id = o.user_id
-        ORDER BY o.created_at DESC
-        """
-    ).fetchall()
+        WHERE 1=1
+    """
+    params = []
+    if query:
+        base_sql += " AND (u.full_name LIKE ? OR u.email LIKE ? OR o.id LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern])
+    if status_filter:
+        base_sql += " AND o.status = ?"
+        params.append(status_filter)
+
+    order_clauses = {
+        "newest": "o.created_at DESC",
+        "oldest": "o.created_at ASC",
+        "total_asc": "o.total ASC",
+        "total_desc": "o.total DESC",
+        "status": "o.status ASC, o.created_at DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT o.*, u.full_name AS customer_name, u.email AS customer_email " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["newest"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    rows = db.execute(sql, params).fetchall()
+
     return render_template(
-        "admin/orders.html", orders=rows, statuses=sorted(ORDER_STATUSES)
+        "admin/orders.html",
+        orders=rows,
+        statuses=sorted(ORDER_STATUSES),
+        query=query,
+        status_filter=status_filter,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
     )
+
+
+@admin_bp.route("/business-settings", methods=["GET", "POST"])
+@admin_required
+def business_settings():
+    db = get_db()
+    if request.method == "POST":
+        if not valid_admin_csrf():
+            abort(403)
+        business_name = request.form.get("business_name", "").strip()
+        business_address = request.form.get("business_address", "").strip()
+        contact_phone = request.form.get("contact_phone", "").strip()
+        business_email = request.form.get("business_email", "").strip().lower()
+        working_days = request.form.get("working_days", "").strip()
+        opening_hours = request.form.get("opening_hours", "").strip()
+        closing_hours = request.form.get("closing_hours", "").strip()
+        business_description = request.form.get("business_description", "").strip()
+
+        if not business_name:
+            flash("Business name is required.", "error")
+        elif business_email and not EMAIL_PATTERN.match(business_email):
+            flash("Enter a valid business email address.", "error")
+        elif opening_hours and not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", opening_hours):
+            flash("Opening hours must be in HH:MM format (24-hour).", "error")
+        elif closing_hours and not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", closing_hours):
+            flash("Closing hours must be in HH:MM format (24-hour).", "error")
+        else:
+            db.execute(
+                """
+                UPDATE business_settings SET
+                    business_name = ?,
+                    business_address = ?,
+                    contact_phone = ?,
+                    business_email = ?,
+                    working_days = ?,
+                    opening_hours = ?,
+                    closing_hours = ?,
+                    business_description = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = 1
+                """,
+                (
+                    business_name,
+                    business_address or None,
+                    contact_phone or None,
+                    business_email or None,
+                    working_days or None,
+                    opening_hours or None,
+                    closing_hours or None,
+                    business_description or None,
+                ),
+            )
+            db.commit()
+            flash("Business settings updated.", "success")
+            return redirect(url_for("admin.business_settings"))
+
+    settings = db.execute("SELECT * FROM business_settings WHERE id = 1").fetchone()
+    return render_template("admin/business_settings.html", settings=settings)
 
 
 def register_admin_cli(app):
@@ -925,6 +1559,14 @@ def register_admin_cli(app):
             raise click.ClickException("Enter a valid email address and full name.")
         if len(password) < 12 or len(password) > 128:
             raise click.ClickException("Administrator password must be 12-128 characters.")
+        if not re.search(r"[A-Z]", password):
+            raise click.ClickException("Administrator password must contain at least one uppercase letter.")
+        if not re.search(r"[a-z]", password):
+            raise click.ClickException("Administrator password must contain at least one lowercase letter.")
+        if not re.search(r"\d", password):
+            raise click.ClickException("Administrator password must contain at least one number.")
+        if not re.search(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>\/?]", password):
+            raise click.ClickException("Administrator password must contain at least one special character.")
         db = get_db()
         try:
             db.execute(

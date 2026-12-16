@@ -3,7 +3,30 @@
 {% block content %}
 <section class="page-hero"><div class="container"><span class="section-tag">Pet information</span><h1>Know the needs of your companion</h1><p>Explore practical breed and species information for happier daily care.</p></div></section>
 <section class="section"><div class="container">
-<form class="filter-bar" method="get"><label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Breed or care need"></label><label><span>Category</span><select name="category"><option value="">All pets</option>{% for item in ["dogs","cats","birds","rabbits","other"] %}<option value="{{ item }}" {% if category == item %}selected{% endif %}>{{ item|title }}</option>{% endfor %}</select></label><button class="btn btn-primary" type="submit">Apply filters</button></form>
+<form class="filter-bar" method="get">
+  <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Breed or care need"></label>
+  <label><span>Category</span><select name="category"><option value="">All pets</option>{% for item in ["dogs","cats","birds","rabbits","other"] %}<option value="{{ item }}" {% if category == item %}selected{% endif %}>{{ item|title }}</option>{% endfor %}</select></label>
+  <label><span>Sort by</span><select name="sort">
+    <option value="name" {% if sort == 'name' %}selected{% endif %}>Name (A–Z)</option>
+    <option value="category" {% if sort == 'category' %}selected{% endif %}>Category</option>
+  </select></label>
+  <button class="btn btn-primary" type="submit">Apply filters</button>
+</form>
 <div class="cards-grid three-cols">{% for pet in pets %}<article class="info-card"><span class="category-pill">{{ pet.category|title }}</span><h3>{{ pet.name }}</h3><p>{{ pet.summary }}</p><h4>General care</h4><p>{{ pet.care }}</p></article>{% else %}<div class="empty-state"><h3>No matches found</h3><p>Try another search or category.</p></div>{% endfor %}</div>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Pet information pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('main.pet_information', q=query, category=category, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} results)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('main.pet_information', q=query, category=category, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 </div></section>
 {% endblock %}

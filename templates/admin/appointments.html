@@ -2,8 +2,35 @@
 {% block title %}Appointments | PET HUB Admin{% endblock %}
 {% block admin_content %}
 <div class="admin-page-heading"><div><span class="section-tag">Clinic</span><h1>Appointments</h1></div></div>
+<form class="filter-bar" method="get" style="grid-template-columns: 1fr 160px 160px 160px auto;">
+    <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Customer, pet, service, doctor"></label>
+    <label><span>Status</span><select name="status"><option value="">All</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+    <label><span>Doctor</span><select name="doctor_id"><option value="">All</option>{% for doctor in doctors %}<option value="{{ doctor.id }}" {% if doctor_filter|string == doctor.id|string %}selected{% endif %}>{{ doctor.full_name }}</option>{% endfor %}</select></label>
+    <label><span>Sort</span><select name="sort">
+        <option value="date_desc" {% if sort == 'date_desc' %}selected{% endif %}>Date (newest)</option>
+        <option value="date_asc" {% if sort == 'date_asc' %}selected{% endif %}>Date (oldest)</option>
+        <option value="name" {% if sort == 'name' %}selected{% endif %}>Customer name</option>
+        <option value="status" {% if sort == 'status' %}selected{% endif %}>Status</option>
+    </select></label>
+    <button class="btn btn-primary" type="submit">Apply</button>
+</form>
 <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Customer / pet</th><th>Service</th><th>Schedule / doctor</th><th>Status &amp; assignment</th></tr></thead><tbody>
 {% for item in appointments %}<tr><td>{{ item.customer_name }}{% if item.pet_name %}<small>{{ item.pet_name }}</small>{% endif %}</td><td>{{ item.service_type }}{% if item.fee_at_booking is not none %}<small>₹{{ "%.2f"|format(item.fee_at_booking) }}</small>{% endif %}</td><td>{{ item.appointment_date }} {{ item.appointment_time }}<small>{{ item.doctor_name or "Doctor unassigned" }}</small></td><td><form method="post" class="admin-status-form"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="appointment_id" value="{{ item.id }}"><select name="doctor_id"><option value="">Keep doctor</option>{% for doctor in doctors %}<option value="{{ doctor.id }}" {% if item.doctor_id == doctor.id %}selected{% endif %}>{{ doctor.full_name }}</option>{% endfor %}</select><select name="status">{% for status in statuses %}<option {% if item.status == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select><button class="btn btn-primary btn-sm">Update</button></form></td></tr>
 {% else %}<tr><td colspan="4">No appointments.</td></tr>{% endfor %}
 </tbody></table></div>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Appointment pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('admin.appointments', q=query, status=status_filter, doctor_id=doctor_filter, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} appointments)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('admin.appointments', q=query, status=status_filter, doctor_id=doctor_filter, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endblock %}

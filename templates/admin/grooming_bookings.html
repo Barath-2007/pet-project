@@ -2,7 +2,33 @@
 {% block title %}Grooming bookings | PET HUB Admin{% endblock %}
 {% block admin_content %}
 <div class="admin-page-heading"><div><span class="section-tag">Grooming studio</span><h1>Grooming bookings</h1></div></div>
+<form class="filter-bar" method="get" style="grid-template-columns: 1fr 160px 160px auto;">
+    <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Customer, pet, package"></label>
+    <label><span>Status</span><select name="status"><option value="">All</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+    <label><span>Sort</span><select name="sort">
+        <option value="date_desc" {% if sort == 'date_desc' %}selected{% endif %}>Date (newest)</option>
+        <option value="date_asc" {% if sort == 'date_asc' %}selected{% endif %}>Date (oldest)</option>
+        <option value="name" {% if sort == 'name' %}selected{% endif %}>Customer name</option>
+        <option value="status" {% if sort == 'status' %}selected{% endif %}>Status</option>
+    </select></label>
+    <button class="btn btn-primary" type="submit">Apply</button>
+</form>
 <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Customer / pet</th><th>Package</th><th>Schedule</th><th>Price</th><th>Status</th></tr></thead><tbody>
 {% for item in bookings %}<tr><td>{{ item.customer_name }}<small>{{ item.pet_name or "No pet selected" }}</small></td><td>{{ item.package }}</td><td>{{ item.booking_date }} {{ item.booking_time }}</td><td>₹{{ "%.2f"|format(item.price_at_booking or 0) }}</td><td><form class="admin-status-form" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="booking_id" value="{{ item.id }}"><select name="status">{% for status in statuses %}<option {% if item.status == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select><button class="btn btn-primary btn-sm">Update</button></form></td></tr>{% else %}<tr><td colspan="5">No grooming bookings.</td></tr>{% endfor %}
 </tbody></table></div>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Grooming booking pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('admin.grooming_bookings', q=query, status=status_filter, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} bookings)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('admin.grooming_bookings', q=query, status=status_filter, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endblock %}

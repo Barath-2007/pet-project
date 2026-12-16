@@ -1,5 +1,6 @@
 """Application routes for PET HUB."""
 
+import logging
 import re
 import secrets
 import sqlite3
@@ -11,6 +12,7 @@ from flask import (
     Blueprint,
     abort,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -27,9 +29,28 @@ from database.business import (
     valid_time,
 )
 from database.db import get_db
+from services.email import (
+    send_welcome_email,
+    send_booking_confirmation,
+    send_order_confirmation,
+    send_booking_cancellation,
+)
 
 
 main_bp = Blueprint("main", __name__)
+
+# Health check endpoint for deployment monitoring
+@main_bp.route("/health")
+def health_check():
+    """Health check endpoint for load balancers and monitoring."""
+    try:
+        # Check database connectivity
+        db = get_db()
+        db.execute("SELECT 1").fetchone()
+        return jsonify({"status": "healthy", "database": "connected"}), 200
+    except Exception as e:
+        logging.getLogger(__name__).error("Health check failed: %s", e)
+        return jsonify({"status": "unhealthy", "database": "disconnected"}), 503
 
 
 def login_required(view):
@@ -86,6 +107,9 @@ def inject_globals():
             "SELECT COALESCE(SUM(quantity), 0) FROM cart_items WHERE user_id = ?",
             (session["user_id"],),
         ).fetchone()[0]
+    business_settings = get_db().execute(
+        "SELECT * FROM business_settings WHERE id = 1"
+    ).fetchone()
     return {
         "csrf_token": csrf_token(),
         "current_user": get_db().execute(
@@ -95,6 +119,7 @@ def inject_globals():
         if session.get("user_id")
         else None,
         "cart_count": cart_count,
+        "business_settings": business_settings,
     }
 
 
@@ -115,6 +140,9 @@ def about():
 def pet_information():
     query = request.args.get("q", "").strip().lower()
     category = request.args.get("category", "").strip().lower()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 12
     pets = [
         {"name": "Golden Retriever", "category": "dogs", "summary": "Friendly, trainable family dogs that need regular exercise.", "care": "Daily walks, coat brushing, balanced food and social activity."},
         {"name": "Persian Cat", "category": "cats", "summary": "Calm indoor cats with distinctive long coats.", "care": "Daily brushing, clean litter areas, eye care and indoor enrichment."},
@@ -127,13 +155,29 @@ def pet_information():
         pets = [pet for pet in pets if pet["category"] == category]
     if query:
         pets = [pet for pet in pets if query in (pet["name"] + pet["summary"] + pet["care"]).lower()]
-    return render_template("pet_information.html", pets=pets, query=query, category=category)
+
+    order_funcs = {
+        "name": lambda p: p["name"].lower(),
+        "category": lambda p: (p["category"], p["name"].lower()),
+    }
+    pets.sort(key=order_funcs.get(sort, order_funcs["name"]))
+
+    total = len(pets)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+    pets = pets[offset:offset + per_page]
+
+    return render_template("pet_information.html", pets=pets, query=query, category=category, sort=sort, page=page, total_pages=total_pages, total=total)
 
 
 @main_bp.route("/pet-care-tips")
 def care_tips():
     query = request.args.get("q", "").strip().lower()
     category = request.args.get("category", "").strip().lower()
+    sort = request.args.get("sort", "title")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 12
     tips = [
         {"title": "Build a balanced feeding routine", "category": "feeding", "text": "Choose complete food for the species and life stage. Measure portions and provide fresh water daily."},
         {"title": "Brush before tangles develop", "category": "grooming", "text": "Use an appropriate brush and keep sessions positive. Avoid cutting close to the skin."},
@@ -146,56 +190,183 @@ def care_tips():
         tips = [tip for tip in tips if tip["category"] == category]
     if query:
         tips = [tip for tip in tips if query in (tip["title"] + tip["text"]).lower()]
-    return render_template("care_tips.html", tips=tips, query=query, category=category)
+
+    order_funcs = {
+        "title": lambda t: t["title"].lower(),
+        "category": lambda t: (t["category"], t["title"].lower()),
+    }
+    tips.sort(key=order_funcs.get(sort, order_funcs["title"]))
+
+    total = len(tips)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+    tips = tips[offset:offset + per_page]
+
+    return render_template("care_tips.html", tips=tips, query=query, category=category, sort=sort, page=page, total_pages=total_pages, total=total)
 
 
 @main_bp.route("/clinic")
 def clinic():
-    services = get_db().execute(
-        "SELECT * FROM clinic_services WHERE is_active = 1 ORDER BY name"
-    ).fetchall()
-    return render_template("service.html", service="clinic", services=services)
+    query = request.args.get("q", "").strip().lower()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 12
+    db = get_db()
+    base_sql = "FROM clinic_services WHERE is_active = 1"
+    params = []
+    if query:
+        base_sql += " AND (name LIKE ? OR description LIKE ?)"
+        params += [f"%{query}%", f"%{query}%"]
+    order_clauses = {
+        "name": "name ASC",
+        "price_asc": "consultation_fee ASC",
+        "price_desc": "consultation_fee DESC",
+    }
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    services = db.execute(sql, params).fetchall()
+    return render_template(
+        "service.html", service="clinic", services=services,
+        query=query, sort=sort, page=page, total_pages=total_pages, total=total
+    )
 
 
 @main_bp.route("/grooming")
 def grooming():
-    services = get_db().execute(
-        "SELECT * FROM grooming_services WHERE is_active = 1 ORDER BY name"
-    ).fetchall()
-    return render_template("service.html", service="grooming", services=services)
+    query = request.args.get("q", "").strip().lower()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 12
+    db = get_db()
+    base_sql = "FROM grooming_services WHERE is_active = 1"
+    params = []
+    if query:
+        base_sql += " AND (name LIKE ? OR description LIKE ?)"
+        params += [f"%{query}%", f"%{query}%"]
+    order_clauses = {
+        "name": "name ASC",
+        "price_asc": "price ASC",
+        "price_desc": "price DESC",
+        "duration": "duration_minutes ASC",
+    }
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    services = db.execute(sql, params).fetchall()
+    return render_template(
+        "service.html", service="grooming", services=services,
+        query=query, sort=sort, page=page, total_pages=total_pages, total=total
+    )
 
 
 @main_bp.route("/boarding")
 def boarding():
-    facilities = get_db().execute(
-        "SELECT * FROM boarding_facilities WHERE is_active = 1 ORDER BY name"
-    ).fetchall()
-    return render_template("service.html", service="boarding", facilities=facilities)
+    query = request.args.get("q", "").strip().lower()
+    sort = request.args.get("sort", "name")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 12
+    db = get_db()
+    base_sql = "FROM boarding_facilities WHERE is_active = 1"
+    params = []
+    if query:
+        base_sql += " AND (name LIKE ? OR accommodation_type LIKE ? OR description LIKE ?)"
+        params += [f"%{query}%", f"%{query}%", f"%{query}%"]
+    order_clauses = {
+        "name": "name ASC",
+        "price_asc": "daily_rate ASC",
+        "price_desc": "daily_rate DESC",
+        "capacity": "capacity DESC",
+    }
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT * " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["name"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
+    facilities = db.execute(sql, params).fetchall()
+    return render_template(
+        "service.html", service="boarding", facilities=facilities,
+        query=query, sort=sort, page=page, total_pages=total_pages, total=total
+    )
 
 
 @main_bp.route("/shop")
 def shop():
     query = request.args.get("q", "").strip()
     category = request.args.get("category", "").strip()
+    sort = request.args.get("sort", "featured")
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = 12
     db = get_db()
-    sql = """
-        SELECT p.* FROM products p
+
+    base_sql = """
+        FROM products p
         JOIN product_categories c ON c.id = p.category_id
         WHERE p.is_active = 1 AND c.is_active = 1
     """
     params = []
     if query:
-        sql += " AND (p.name LIKE ? OR p.description LIKE ?)"
+        base_sql += " AND (p.name LIKE ? OR p.description LIKE ?)"
         params += [f"%{query}%", f"%{query}%"]
     if category:
-        sql += " AND c.name = ?"
+        base_sql += " AND c.name = ?"
         params.append(category)
-    sql += " ORDER BY p.is_featured DESC, p.name"
+
+    order_clauses = {
+        "featured": "p.is_featured DESC, p.name",
+        "name_asc": "p.name ASC",
+        "name_desc": "p.name DESC",
+        "price_asc": "p.price ASC",
+        "price_desc": "p.price DESC",
+        "newest": "p.id DESC",
+    }
+
+    # Count total
+    count_sql = "SELECT COUNT(*) " + base_sql
+    total = db.execute(count_sql, params).fetchone()[0]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    # Data query
+    sql = "SELECT p.* " + base_sql + " ORDER BY " + order_clauses.get(sort, order_clauses["featured"]) + " LIMIT ? OFFSET ?"
+    params.extend([per_page, offset])
     products = db.execute(sql, params).fetchall()
+
     categories = db.execute(
         "SELECT name AS category FROM product_categories WHERE is_active = 1 ORDER BY name"
     ).fetchall()
-    return render_template("shop.html", products=products, categories=categories, query=query, category=category)
+    return render_template(
+        "shop.html",
+        products=products,
+        categories=categories,
+        query=query,
+        category=category,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+        total=total,
+    )
 
 
 @main_bp.route("/products/<int:product_id>")
@@ -257,6 +428,14 @@ def register():
             flash("Enter a valid phone number.", "error")
         elif len(password) < 8 or len(password) > 128:
             flash("Password must contain between 8 and 128 characters.", "error")
+        elif not re.search(r"[A-Z]", password):
+            flash("Password must contain at least one uppercase letter.", "error")
+        elif not re.search(r"[a-z]", password):
+            flash("Password must contain at least one lowercase letter.", "error")
+        elif not re.search(r"\d", password):
+            flash("Password must contain at least one number.", "error")
+        elif not re.search(r"[!@#$%^&*()_+\-=\[\]{};':\"\\|,.<>\/?]", password):
+            flash("Password must contain at least one special character.", "error")
         elif password != confirm:
             flash("Passwords do not match.", "error")
         elif db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone():
@@ -276,6 +455,11 @@ def register():
             session["user_id"] = cursor.lastrowid
             session["csrf_token"] = csrf_token()
             flash("Welcome to PET HUB. Your account is ready.", "success")
+            # Send welcome email (non-blocking)
+            try:
+                send_welcome_email(email, full_name)
+            except Exception:
+                pass  # Don't fail registration if email fails
             return redirect(url_for("main.dashboard"))
     return render_template("auth.html", mode="register")
 
@@ -505,6 +689,24 @@ def clinic_appointments():
                     )
                     db.commit()
                     flash("Clinic appointment requested.", "success")
+                    # Send booking confirmation email (non-blocking)
+                    try:
+                        user = db.execute("SELECT full_name, email FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+                        if user:
+                            send_booking_confirmation(
+                                user["email"],
+                                user["full_name"],
+                                "appointment",
+                                {
+                                    "Service": service["name"],
+                                    "Date": appointment_date,
+                                    "Time": appointment_time,
+                                    "Doctor": doctor["full_name"] if doctor else "To be assigned",
+                                    "Pet": pet_id,
+                                }
+                            )
+                    except Exception:
+                        pass
                 except sqlite3.IntegrityError:
                     db.rollback()
                     flash("That doctor’s time slot was just booked. Select another.", "error")
@@ -597,6 +799,25 @@ def grooming_bookings():
                 )
                 db.commit()
                 flash("Grooming booking requested.", "success")
+                # Send booking confirmation email (non-blocking)
+                try:
+                    user = db.execute("SELECT full_name, email FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+                    if user:
+                        send_booking_confirmation(
+                            user["email"],
+                            user["full_name"],
+                            "grooming",
+                            {
+                                "Package": service["name"],
+                                "Date": booking_date,
+                                "Time": booking_time,
+                                "Duration": f"{service['duration_minutes']} minutes",
+                                "Price": f"₹{service['price']:.2f}",
+                                "Pet": pet_id,
+                            }
+                        )
+                except Exception:
+                    pass
     pets_list = db.execute("SELECT * FROM pets WHERE user_id = ?", (session["user_id"],)).fetchall()
     bookings = db.execute(
         "SELECT g.*, p.name AS pet_name FROM grooming_bookings g LEFT JOIN pets p ON p.id = g.pet_id WHERE g.user_id = ? ORDER BY g.booking_date DESC",
@@ -670,6 +891,27 @@ def boarding_reservations():
                 )
                 db.commit()
                 flash(f"Boarding reservation requested. Estimated total: ₹{total:.2f}.", "success")
+                # Send booking confirmation email (non-blocking)
+                try:
+                    user = db.execute("SELECT full_name, email FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+                    if user:
+                        send_booking_confirmation(
+                            user["email"],
+                            user["full_name"],
+                            "boarding",
+                            {
+                                "Facility": facility["name"],
+                                "Room Type": facility["accommodation_type"],
+                                "Check-in": check_in,
+                                "Check-out": check_out,
+                                "Nights": nights,
+                                "Daily Rate": f"₹{facility['daily_rate']:.2f}",
+                                "Estimated Total": f"₹{total:.2f}",
+                                "Pet": pet_id,
+                            }
+                        )
+                except Exception:
+                    pass
     pets_list = db.execute("SELECT * FROM pets WHERE user_id = ?", (session["user_id"],)).fetchall()
     reservations = db.execute(
         """
@@ -710,6 +952,51 @@ def cancel_booking(booking_type, booking_id):
     get_db().commit()
     if cursor.rowcount:
         flash("Booking cancelled.", "success")
+        # Send cancellation email (non-blocking)
+        try:
+            db = get_db()
+            if booking_type == "appointment":
+                booking = db.execute("""
+                    SELECT a.*, d.full_name AS doctor_name
+                    FROM appointments a
+                    LEFT JOIN doctors d ON d.id = a.doctor_id
+                    WHERE a.id = ?
+                """, (booking_id,)).fetchone()
+                if booking:
+                    details = {
+                        "Service": booking["service_type"],
+                        "Date": booking["appointment_date"],
+                        "Time": booking["appointment_time"],
+                        "Doctor": booking["doctor_name"] or "To be assigned",
+                    }
+            elif booking_type == "grooming":
+                booking = db.execute("SELECT * FROM grooming_bookings WHERE id = ?", (booking_id,)).fetchone()
+                if booking:
+                    details = {
+                        "Package": booking["package"],
+                        "Date": booking["booking_date"],
+                        "Time": booking["booking_time"],
+                    }
+            elif booking_type == "boarding":
+                booking = db.execute("""
+                    SELECT b.*, f.name AS facility_name
+                    FROM boarding_reservations b
+                    LEFT JOIN boarding_facilities f ON f.id = b.facility_id
+                    WHERE b.id = ?
+                """, (booking_id,)).fetchone()
+                if booking:
+                    details = {
+                        "Facility": booking["facility_name"] or "To be assigned",
+                        "Room Type": booking["room_type"],
+                        "Check-in": booking["check_in"],
+                        "Check-out": booking["check_out"],
+                    }
+            if booking:
+                user = db.execute("SELECT full_name, email FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+                if user:
+                    send_booking_cancellation(user["email"], user["full_name"], booking_type, details)
+        except Exception:
+            pass
     else:
         flash("Booking could not be cancelled.", "error")
     endpoints = {
@@ -844,6 +1131,25 @@ def checkout():
     db.execute("DELETE FROM cart_items WHERE user_id = ?", (session["user_id"],))
     db.commit()
     flash("Order request submitted. No payment was processed.", "success")
+    # Send order confirmation email (non-blocking)
+    try:
+        user = db.execute("SELECT full_name, email FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+        if user:
+            order_items = [
+                {"product_name": item["name"], "quantity": item["quantity"], "unit_price": item["price"]}
+                for item in items
+            ]
+            send_order_confirmation(
+                user["email"],
+                user["full_name"],
+                cursor.lastrowid,
+                total,
+                order_items,
+                address,
+                payment_method,
+            )
+    except Exception:
+        pass
     return redirect(url_for("main.order_history"))
 
 

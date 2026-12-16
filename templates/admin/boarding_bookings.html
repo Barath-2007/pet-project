@@ -2,7 +2,34 @@
 {% block title %}Boarding reservations | PET HUB Admin{% endblock %}
 {% block admin_content %}
 <div class="admin-page-heading"><div><span class="section-tag">Boarding</span><h1>Reservations &amp; check-in/out</h1></div></div>
+<form class="filter-bar" method="get" style="grid-template-columns: 1fr 160px 160px 160px auto;">
+    <label class="search-field"><span>Search</span><input name="q" value="{{ query }}" placeholder="Customer, pet, facility"></label>
+    <label><span>Status</span><select name="status"><option value="">All</option>{% for status in statuses %}<option value="{{ status }}" {% if status_filter == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
+    <label><span>Facility</span><select name="facility_id"><option value="">All</option>{% for facility in facilities %}<option value="{{ facility.id }}" {% if facility_filter|string == facility.id|string %}selected{% endif %}>{{ facility.name }}</option>{% endfor %}</select></label>
+    <label><span>Sort</span><select name="sort">
+        <option value="date_desc" {% if sort == 'date_desc' %}selected{% endif %}>Check-in (newest)</option>
+        <option value="date_asc" {% if sort == 'date_asc' %}selected{% endif %}>Check-in (oldest)</option>
+        <option value="name" {% if sort == 'name' %}selected{% endif %}>Customer name</option>
+        <option value="status" {% if sort == 'status' %}selected{% endif %}>Status</option>
+    </select></label>
+    <button class="btn btn-primary" type="submit">Apply</button>
+</form>
 <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Customer / pet</th><th>Stay</th><th>Facility / estimate</th><th>Status</th></tr></thead><tbody>
 {% for item in bookings %}<tr><td>{{ item.customer_name }}<small>{{ item.pet_name or "No pet selected" }}</small></td><td>{{ item.check_in }} → {{ item.check_out }}<small>{{ item.room_type }}</small></td><td>{{ item.facility_name or "Facility unassigned" }}<small>₹{{ "%.2f"|format(item.estimated_charge or 0) }}</small></td><td><form class="admin-status-form" method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="booking_id" value="{{ item.id }}"><select name="facility_id"><option value="">Keep current facility</option>{% for facility in facilities %}<option value="{{ facility.id }}" {% if item.facility_id == facility.id %}selected{% endif %}>{{ facility.name }}</option>{% endfor %}</select><select name="status">{% for status in statuses %}<option {% if item.status == status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select><button class="btn btn-primary btn-sm">Update</button></form></td></tr>{% else %}<tr><td colspan="4">No boarding reservations.</td></tr>{% endfor %}
 </tbody></table></div>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Boarding reservation pages">
+  {% if page > 1 %}
+    <a class="btn btn-outline" href="{{ url_for('admin.boarding_bookings', q=query, status=status_filter, facility_id=facility_filter, sort=sort, page=page-1) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>&laquo; Previous</span>
+  {% endif %}
+  <span class="pagination-info" aria-current="page">Page {{ page }} of {{ total_pages }} ({{ total }} reservations)</span>
+  {% if page < total_pages %}
+    <a class="btn btn-outline" href="{{ url_for('admin.boarding_bookings', q=query, status=status_filter, facility_id=facility_filter, sort=sort, page=page+1) }}">Next &raquo;</a>
+  {% else %}
+    <span class="btn btn-outline" disabled>Next &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% endblock %}
